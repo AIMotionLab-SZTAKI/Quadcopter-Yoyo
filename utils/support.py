@@ -194,6 +194,7 @@ def interpolation(h_opt,h_dot_opt, h_ddot_opt,dt_opt,dt_update,N,M):
     s_1=interp1d(time,h_opt,'cubic')
     s_2=interp1d(time,h_dot_opt,'cubic')
     time=np.linspace(0,T,int(N/M))
+
     s_3=interp1d(time,h_ddot_opt,'cubic')
     time_sampe=np.linspace(0,T,int(T/dt_update))
     h_opt_interp=s_1(time_sampe)

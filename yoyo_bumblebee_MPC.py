@@ -9,8 +9,8 @@ import numpy as np
 import csv
 import pandas as pd
 from aiml_virtual.simulated_object.dynamic_object.controlled_object.drone import bumblebee
-from scripts.my_code.MPC_Casadi.control import Controller
 from scripts.my_code.utils import parameters,support
+from scripts.my_code.controller import Controller
 
 class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
     """
@@ -24,7 +24,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
     alpha = parameters.alpha
     beta = parameters.beta
     
-    def __init__(self, *args, **kwargs):
+    def __init__(self,controller,*args, **kwargs):
         super().__init__(*args, **kwargs)
 
 
@@ -46,11 +46,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.z_ddot = 0
         self.T_imp = 0
 
-        # --- MPC eredmények ---
-        self.h_opt = []
-        self.h_dot_opt = []
-        self.h_ddot_opt = []
-        self.dt_opt = 0.001
+
 
         # --- interpolált pályák ---
         self.h_opt_interp = []
@@ -77,8 +73,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.queue = None
 
         #---- Vezérlés
-        self.control=Controller(parameters.x0_val, parameters.x0_init, parameters.N, 
-                                parameters.M, parameters.params,support.multiple_rk4_steps)
+        self.control=controller
     @classmethod
     def get_identifiers(cls) -> Optional[list[str]]:
         return ["YoyoBumblebee1DOF_PD"]
@@ -215,20 +210,18 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
             self.control.x0_val[0] = -self.theta
         else:
             self.control.x0_val[0] = self.theta
+
+
         self.control.x0_val[1] = self.theta_dot
         self.control.x0_val[2] = self.state['pos'][2]
         self.control.x0_val[3] = self.state['vel'][2]
-        
        
         self.h_opt_interp_before = list(self.h_opt_interp)
         self.h_dot_opt_interp_before = list(self.h_dot_opt_interp)
         self.h_ddot_opt_interp_before = list(self.h_ddot_opt_interp)
         print(self.control.x0_val)
-        w_opt=self.control.solve()
-        self.control.x0_val[4] = w_opt[0]
-        self.control.x0_init = w_opt
+        [self.h_opt_interp,self.h_dot_opt_interp,self.h_ddot_opt_interp]=self.control.solve()
+
         
-        [_,_,self.h_opt,self.h_dot_opt,self.h_ddot_opt,self.dt_opt]=support.disassemble(w_opt)    
         
-        [self.h_opt_interp,self.h_dot_opt_interp,self.h_ddot_opt_interp]=support.interpolation(self.h_opt,self.h_dot_opt,self.h_ddot_opt,self.dt_opt,0.001,parameters.N,parameters.M)
        
