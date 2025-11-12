@@ -3,7 +3,7 @@ from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 from utils.parameters import *
 from utils.support import get_x_u_traj, visualize_results_acados,interpolation
 import numpy as np
-
+#Multiphase ocp 
 class Controller_Acados(Controller):
     def __init__(self, x0_val, N, M, params):
         """
@@ -27,32 +27,34 @@ class Controller_Acados(Controller):
         theta_dot = ca.SX.sym("theta_dot")
         h         = ca.SX.sym("h")
         h_dot     = ca.SX.sym("h_dot")
-
+        p         = ca.SX.sym("p")
         # Accelerations (auxiliary symbolic variables)
         theta_ddot = ca.SX.sym("theta_ddot")
         h_ddot = ca.SX.sym("h_ddot")
     
         # Control and time step
-        u = ca.SX.sym("u")
         dt = ca.SX.sym("dt")
         dt_dot = ca.SX.sym("dt_dot")
 
-        # Map control input to acceleration
-        u = h_ddot
+       
 
         # Combine states into a vector
         x = ca.vertcat(theta, theta_dot, h, h_dot, dt)
-        x_dot = ca.vertcat(theta_dot, theta_ddot, h_dot, u, dt_dot)
+        x_dot = ca.vertcat(theta_dot, theta_ddot, h_dot, h_ddot, dt_dot)
+
+
+        # --- Activation for the control input
+        activation =  0.5*(1 + ca.tanh((p * dt - max_computing_time_acados)/0.005))
+
 
         # --- Dynamics equation ---
-        theta_ddot = -m * (r0 + alpha * theta) * (g + u) / (J + m * (r0 + alpha * theta)**2)
-        
-        # Explicit Euler discretization of dynamics
+        theta_ddot = -m * (r0 + alpha * theta) * (g + activation*h_ddot) / (J + m * (r0 + alpha * theta)**2)
+        # f_disc (disc_dyn_expr)
         f_expl = dt * ca.vertcat(
             theta_dot,
             theta_ddot,
             h_dot,
-            u,
+            h_ddot*activation,
             0           # dt derivative is zero (fixed within one cycle)
         )
 
@@ -60,7 +62,9 @@ class Controller_Acados(Controller):
         model.x = x
         model.xdot = x_dot
         model.f_expl_expr = f_expl
-        model.u = ca.vertcat(u)  # Only the actual control input
+        
+        model.u = h_ddot
+        model.p = p
         return model
 
     def formulate_ocp(self):
@@ -70,9 +74,11 @@ class Controller_Acados(Controller):
             ocp: AcadosOcp object ready to create a solver
         """
         ocp = AcadosOcp()
+        ocp.dims.np = 1
+        ocp.parameter_values = np.array([0])
         model = self.create_model()
         ocp.model = model
-
+        
         nx = model.x.rows()
         nu = model.u.rows()
 
@@ -81,7 +87,7 @@ class Controller_Acados(Controller):
         ocp.solver_options.tf = N
 
         # --- Cost function weights ---
-        Q_mat = 150 * np.diag([10, 100, 1000, 100, 0])   # Terminal state weights
+        Q_mat =  100*np.diag([1, 10, 100, 10, 0])   # Terminal state weights
         R_mat = np.diag([1])                              # Running cost weight on control input
 
         # --- Path cost (LINEAR_LS) ---
@@ -121,10 +127,10 @@ class Controller_Acados(Controller):
         ocp.solver_options.hessian_approx = 'GAUSS_NEWTON'
         ocp.solver_options.integrator_type = 'ERK'
         ocp.solver_options.nlp_solver_type = 'SQP'
-        ocp.solver_options.globalization = 'MERIT_BACKTRACKING'
+        #ocp.solver_options.globalization = 'MERIT_BACKTRACKING'
         ocp.solver_options.nlp_solver_max_iter = 5000
         ocp.solver_options.nlp_solver_tol_stat = 1e-6
-        ocp.solver_options.sim_method_num_steps = 15
+        #ocp.solver_options.sim_method_num_steps = 15
         ocp.solver_options.qp_solver_iter_max = 1000
 
         return ocp
@@ -136,10 +142,19 @@ class Controller_Acados(Controller):
         # Solve the OCP
         self.ocp_solver.set(0, "lbx", self.x0_val[0:4])
         self.ocp_solver.set(0, "ubx", self.x0_val[0:4])
+        for i in range (N):
+            self.ocp_solver.set(i, "p", i)
+        
+
+
         status = self.ocp_solver.solve()
+        t_total = self.ocp_solver.get_stats('time_tot')
+        print(f"Összes megoldási idő: {t_total*1000:.3f} ms")
         if status != 0:
            raise Exception(f'ACADOS returned status {status}.')
+
         simX, simU = get_x_u_traj(self.ocp_solver, self.N)
+        
         h_opt=simX[:,2]
         h_dot_opt=simX[:,3]
         h_ddot_opt=np.squeeze(simU[:])
@@ -161,12 +176,16 @@ class Controller_Acados(Controller):
             # Update initial state for current iteration
             self.ocp_solver.set(0, "lbx", self.x0_val[0:4])
             self.ocp_solver.set(0, "ubx", self.x0_val[0:4])
-
+            for i in range (N):
+                self.ocp_solver.set(i, "p", i)
             # Solve the OCP
             status = self.ocp_solver.solve()
+            #t_total = self.ocp_solver.get_stats('time_tot')
+            #print(f"Összes megoldási idő: {t_total*1000:.3f} ms")
             if status != 0:
                 raise Exception(f'ACADOS returned status {status}.')
-
+            (self.ocp_solver.print_statistics())
+            #print(self.ocp_solver.get_cost())
             # Extract state and control trajectories
             simX, simU = get_x_u_traj(self.ocp_solver, self.N)
 

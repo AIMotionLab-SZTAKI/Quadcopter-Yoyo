@@ -53,10 +53,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.h_dot_opt_interp = []
         self.h_ddot_opt_interp = []
 
-        # --- korábbi MPC eredmények ---
-        self.h_opt_interp_before = []
-        self.h_dot_opt_interp_before = []
-        self.h_ddot_opt_interp_before = []
+      
 
         # --- időzítés és vezérlés ---
         self.dt = 0.001
@@ -118,10 +115,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         
         if (self.switch==1 or len(self.h_opt_interp)==0 ):
             self.update_control()
-        if self.time < self.max_computing_time and (len(self.h_opt_interp_before)!=0):
-            self.h = self.h_opt_interp_before[self.index_control]
-            self.h_dot = self.h_dot_opt_interp_before[self.index_control]
-            self.h_ddot = self.h_ddot_opt_interp_before[self.index_control]
+  
         
         self.h = self.h_opt_interp[self.index_control]
         self.h_dot = self.h_dot_opt_interp[self.index_control]
@@ -216,10 +210,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.control.x0_val[2] = self.state['pos'][2]
         self.control.x0_val[3] = self.state['vel'][2]
        
-        self.h_opt_interp_before = list(self.h_opt_interp)
-        self.h_dot_opt_interp_before = list(self.h_dot_opt_interp)
-        self.h_ddot_opt_interp_before = list(self.h_ddot_opt_interp)
-        print(self.control.x0_val)
+      
         [self.h_opt_interp,self.h_dot_opt_interp,self.h_ddot_opt_interp]=self.control.solve()
 
         
