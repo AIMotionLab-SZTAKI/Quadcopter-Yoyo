@@ -115,6 +115,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         
         if (self.switch==1 or len(self.h_opt_interp)==0 ):
             self.update_control()
+
   
         
         self.h = self.h_opt_interp[self.index_control]
@@ -212,6 +213,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
        
       
         [self.h_opt_interp,self.h_dot_opt_interp,self.h_ddot_opt_interp]=self.control.solve()
+
 
         
         

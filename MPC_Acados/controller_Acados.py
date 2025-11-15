@@ -1,7 +1,7 @@
 from controller import Controller
 from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 from utils.parameters import *
-from utils.support import get_x_u_traj, visualize_results_acados,interpolation
+from utils.support import get_x_u_traj, visualize_results_acados,interpolation,get_hddot_opt_from_simU_and_simP
 import numpy as np
 #Multiphase ocp 
 class Controller_Acados(Controller):
@@ -13,6 +13,8 @@ class Controller_Acados(Controller):
         super().__init__(x0_val, N, M, params)
         self.ocp=self.formulate_ocp()
         self.ocp_solver = AcadosOcpSolver(self.ocp, verbose=False)
+        self.dt_old_param=1000
+        self.u_old_param=np.zeros(N)
     def create_model(self):
         """
         Create the ACADOS model for the system dynamics.
@@ -27,7 +29,10 @@ class Controller_Acados(Controller):
         theta_dot = ca.SX.sym("theta_dot")
         h         = ca.SX.sym("h")
         h_dot     = ca.SX.sym("h_dot")
-        p         = ca.SX.sym("p")
+        #--- Parameters
+        node_index         = ca.SX.sym("node_index")
+        u_old             =ca.SX.sym("u_old")
+        dt_old             =ca.SX.sym("dt_old")
         # Accelerations (auxiliary symbolic variables)
         theta_ddot = ca.SX.sym("theta_ddot")
         h_ddot = ca.SX.sym("h_ddot")
@@ -36,7 +41,8 @@ class Controller_Acados(Controller):
         dt = ca.SX.sym("dt")
         dt_dot = ca.SX.sym("dt_dot")
 
-       
+       # Concat the parameters
+        p=ca.vertcat(node_index,u_old,dt_old)
 
         # Combine states into a vector
         x = ca.vertcat(theta, theta_dot, h, h_dot, dt)
@@ -44,19 +50,24 @@ class Controller_Acados(Controller):
 
 
         # --- Activation for the control input
-        activation =  0.5*(1 + ca.tanh((p * dt - max_computing_time_acados)/0.005))
+        activation =  0.5*(1 + ca.tanh(((node_index+0.05) * dt_old - max_computing_time_acados)/0.005))
 
 
         # --- Dynamics equation ---
-        theta_ddot = -m * (r0 + alpha * theta) * (g + activation*h_ddot) / (J + m * (r0 + alpha * theta)**2)
         # f_disc (disc_dyn_expr)
-        f_expl = dt * ca.vertcat(
+        f_expl = (1-activation) * dt_old * ca.vertcat(
             theta_dot,
-            theta_ddot,
+            -m * (r0 + alpha * theta) * (g + u_old) / (J + m * (r0 + alpha * theta)**2),
             h_dot,
-            h_ddot*activation,
+            u_old,
             0           # dt derivative is zero (fixed within one cycle)
-        )
+        )+ activation          * dt * ca.vertcat(
+            theta_dot,
+            -m * (r0 + alpha * theta) * (g + h_ddot) / (J + m * (r0 + alpha * theta)**2),
+            h_dot,
+            h_ddot,
+            0    
+        )       
 
         # Assign to ACADOS model
         model.x = x
@@ -68,14 +79,10 @@ class Controller_Acados(Controller):
         return model
 
     def formulate_ocp(self):
-        """
-        Formulate the ACADOS Optimal Control Problem (OCP) for the system.
-        Returns:
-            ocp: AcadosOcp object ready to create a solver
-        """
+ 
         ocp = AcadosOcp()
-        ocp.dims.np = 1
-        ocp.parameter_values = np.array([0])
+        ocp.dims.np = 3
+        ocp.parameter_values = np.array([0,0,0])
         model = self.create_model()
         ocp.model = model
         
@@ -136,14 +143,16 @@ class Controller_Acados(Controller):
         return ocp
 
     def solve(self):
+        
         """
         Create and return an ACADOS solver object.
         """
         # Solve the OCP
         self.ocp_solver.set(0, "lbx", self.x0_val[0:4])
         self.ocp_solver.set(0, "ubx", self.x0_val[0:4])
+  
         for i in range (N):
-            self.ocp_solver.set(i, "p", i)
+            self.ocp_solver.set(i, "p", np.array([i,self.u_old_param[i],self.dt_old_param]))
         
 
 
@@ -153,14 +162,21 @@ class Controller_Acados(Controller):
         if status != 0:
            raise Exception(f'ACADOS returned status {status}.')
 
-        simX, simU = get_x_u_traj(self.ocp_solver, self.N)
-        
+        simX, simU, simP= get_x_u_traj(self.ocp_solver, self.N)
+
         h_opt=simX[:,2]
         h_dot_opt=simX[:,3]
-        h_ddot_opt=np.squeeze(simU[:])
+        simU=get_hddot_opt_from_simU_and_simP(simU,simP,N,max_computing_time_acados,self.dt_old_param)
         dt_opt=simX[0,-1]
+        self.dt_old_param=dt_opt
+        self.u_old_param=np.squeeze(simU)
+       
+        h_ddot_opt=simU
         self.x0_val[-1]=dt_opt
-        [h_opt_interp,h_dot_opt_interp,h_ddot_opt_interp]=interpolation(h_opt,h_dot_opt,h_ddot_opt,dt_opt,0.001,self.N,self.M)
+        [h_opt_interp,h_dot_opt_interp,h_ddot_opt_interp]=interpolation(h_opt,h_dot_opt,h_ddot_opt,dt_opt,self.dt_old_param,self.N)
+        
+        
+        
         return [h_opt_interp,h_dot_opt_interp,h_ddot_opt_interp]
 
     def control_loop(self, cycle_times):
@@ -176,8 +192,10 @@ class Controller_Acados(Controller):
             # Update initial state for current iteration
             self.ocp_solver.set(0, "lbx", self.x0_val[0:4])
             self.ocp_solver.set(0, "ubx", self.x0_val[0:4])
+           
+            
             for i in range (N):
-                self.ocp_solver.set(i, "p", i)
+                self.ocp_solver.set(i, "p", np.array([i,self.u_old_param[i],self.dt_old_param]))
             # Solve the OCP
             status = self.ocp_solver.solve()
             #t_total = self.ocp_solver.get_stats('time_tot')
@@ -187,7 +205,7 @@ class Controller_Acados(Controller):
             (self.ocp_solver.print_statistics())
             #print(self.ocp_solver.get_cost())
             # Extract state and control trajectories
-            simX, simU = get_x_u_traj(self.ocp_solver, self.N)
+            simX, simU,simP = get_x_u_traj(self.ocp_solver, self.N)
 
 
             # Update initial state for next iteration (with beta adjustment)
@@ -198,12 +216,13 @@ class Controller_Acados(Controller):
                 simX[-1,3],
                 simX[-1,4]
             ])
-        
-
+            simU=get_hddot_opt_from_simU_and_simP(simU,simP,N,max_computing_time_acados,self.dt_old_param)
+            dt_opt=simX[0,-1]
+            self.dt_old_param=dt_opt
+            self.u_old_param=np.squeeze(simU)
             # Optional: visualize results
+          
             visualize_results_acados(simX, simU, N+1, simX[0,-1]*N)
-
-
 
 
 

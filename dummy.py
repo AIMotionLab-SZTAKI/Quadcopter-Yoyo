@@ -43,48 +43,10 @@ dt_max = 2
 dt_min = 0.05
 nu = 1
 nx = 4
-dead_time_param=2
-
+dead_time=2
 N_horizon = 100
 
-'''
 
-def f (t,x):
-    p1=x[0]
-    v1=x[1]
-    p2=x[2]
-    v2=x[3]
-    return [v1, 0.3, v2, -beta*v2-k*(p2 - p1)]
-
-
-def simualte_by_ode(x_first,time,dt_old):
-    N=int(time/dt_old)
-    solution=inte.RK45(f,0,x_first,time,dt_old)
-    t_values = []
-    y_values = []
-    for _ in range(N):
-        # get solution step state
-        solution.step()
-        t_values.append(solution.t)
-        y_values.append(solution.y[:])
-        # break loop after modeling is finished
-        if solution.status == 'finished':
-            break
-    y_values=np.column_stack(y_values)
-    return  [t_values,y_values]
-def interpolate_from_intial_value(t_values, y_values):
-    lut_matrix=[]
-    for i in range(4):
-        lut_matrix.append(ca.interpolant('LUT','bspline',[t_values],y_values[i,:]))
-    return lut_matrix
-def use_interpolante(lut_matrix,time):
-    x1=lut_matrix[0](time)
-    x2=lut_matrix[1](time)
-    x3=lut_matrix[2](time)
-    x4=lut_matrix[3](time)
-    return ca.SX_from_array([x1,x2,x3,x4])
-
-'''
 def setup_solver_and_integrator(x0: np.ndarray, xf: np.ndarray, N: int, creation_mode: str) -> Tuple[AcadosOcpSolver, AcadosSimSolver]:
 
     
@@ -104,12 +66,14 @@ def setup_solver_and_integrator(x0: np.ndarray, xf: np.ndarray, N: int, creation
     a = SX.sym('a')
    
     p = SX.sym('p')
-    
-
+    dt_old=SX.sym('dt_old')
+    u_old=SX.sym('u_old')
     u = ca.vertcat(a)
-    activation = 0.5 * (1 + ca.tanh((p * dt - dead_time_param)/0.005))
-    f_expl = dt*ca.vertcat(v1, activation*a, v2, -beta*v2-k*(p2 - p1),0)
+    activation = 0.5 * (1 + ca.tanh(((p+0.005) * dt_old - dead_time)/0.005))
 
+
+
+    f_expl = (1-activation)*dt_old*ca.vertcat(v1, u_old, v2, -beta*v2-k*(p2 - p1),0)+activation*dt*ca.vertcat(v1, u, v2, -beta*v2-k*(p2 - p1),0)
     model = AcadosModel()
     nx = 5
     nu = 1
@@ -119,7 +83,7 @@ def setup_solver_and_integrator(x0: np.ndarray, xf: np.ndarray, N: int, creation
     model.x = x
     model.u = u
    
-    model.p = p 
+    model.p = vertcat(p,u_old,dt_old) 
     model.name = 'crane_time_opt'
 
 
@@ -128,7 +92,7 @@ def setup_solver_and_integrator(x0: np.ndarray, xf: np.ndarray, N: int, creation
     
     ocp = AcadosOcp()
     ocp.model = model
-    ocp.parameter_values = np.array([0])
+    ocp.parameter_values = np.array([0,0,0])
 
    
     
@@ -188,7 +152,12 @@ def simulate_loop(x0,cycle_times):
  
     ocp_solver=setup_solver_and_integrator(x0, xf, N_horizon, True)
     
-   
+    u_old=np.zeros(N_horizon)
+    dt_old=1
+    # get solution
+    simX = np.zeros((N_horizon+1, nx+1))
+    simU = np.zeros((N_horizon, nu))
+    simP = np.zeros((N_horizon, nx-1))
     for _ in range(cycle_times):
 
 
@@ -196,7 +165,8 @@ def simulate_loop(x0,cycle_times):
         ocp_solver.set(0, "ubx", x0[0:4])
         ocp_solver.set(N_horizon,'y_ref', np.append(xf, [0]))
         for i in range (N_horizon):
-            ocp_solver.set(i, "p", i)
+           
+            ocp_solver.set(i, "p", np.array([i,u_old[i],dt_old]))
 
 
         status = ocp_solver.solve()
@@ -205,19 +175,21 @@ def simulate_loop(x0,cycle_times):
             ocp_solver.print_statistics()
             raise Exception(f'acados returned status {status}.')
 
-        # get solution
-        simX = np.zeros((N_horizon+1, nx+1))
-        simU = np.zeros((N_horizon, nu))
-        simP = np.zeros((N_horizon, nu))
+        
+        simX[0,:] = ocp_solver.get(0, "x")
+        
         for i in range(N_horizon):
             simX[i,:] = ocp_solver.get(i, "x")
-            simU[i] = ocp_solver.get(i, "u")
-            simP[i] = ocp_solver.get(i, "p")
+            simP[i,:] = ocp_solver.get(i, "p")
+            if dt_old*(i+0.005)<dead_time:
+                simU[i]=simP[i,1]
+            else:
+                simU[i]=ocp_solver.get(i, "u")
         simX[N_horizon,:] = ocp_solver.get(N_horizon, "x")
-
+        u_old=np.squeeze(simU)
+        dt_old=simX[-1,-1]
         print("acados solved OCP successfully, creating integrator to simulate the solution")
-        print(N_horizon*simX[-1,-1])
-        print(simX[-1,-1])
+       
         plt.plot(simU)
         plt.grid()
         plt.show()
@@ -225,9 +197,9 @@ def simulate_loop(x0,cycle_times):
         plt.grid()
         plt.show()
         x0=simX[-1,:]
-        xf_value=np.random.rand(1)*3
-        xf=xf_value*np.ones((1,4))
-
+       
+        xf=np.ones((1,4))*2
+        
 
 
 
