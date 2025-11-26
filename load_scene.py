@@ -12,7 +12,6 @@ while "aiml_virtual" not in [f.name for f in  project_root.iterdir()]:
     project_root = project_root.parents[0]
     sys.path.append(project_root.resolve().as_posix())
 from utils.parameters import *
-from utils.support import multiple_rk4_steps
 import aiml_virtual
 xml_directory = aiml_virtual.xml_directory
 from aiml_virtual import scene, simulator
@@ -24,8 +23,8 @@ if __name__ == "__main__":
     
     scn = scene.Scene(os.path.join(xml_directory, "empty_checkerboard.xml"), save_filename=f"result.xml")
     
-    #C=Controller_CasAdi(x0_val, x0_init, N, M, params, multiple_rk4_steps)
-    C=Controller_Acados(x0_val, N, M, params)
+    #C=Controller_CasAdi(x0_val, x0_init, N,  params)
+    C=Controller_Acados(x0_val, N, params)
     bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
     scn.add_object(bby, "0 0 1", "1 0 0 0", "0.5 0.5 0.5 1")
     bby.update_frequency=int(1/0.001)

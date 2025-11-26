@@ -5,12 +5,12 @@ from utils.support import get_x_u_traj, visualize_results_acados,interpolation,g
 import numpy as np
 #Multiphase ocp 
 class Controller_Acados(Controller):
-    def __init__(self, x0_val, N, M, params):
+    def __init__(self, x0_val, N, params):
         """
         Initialize the ACADOS-based controller.
         """
         
-        super().__init__(x0_val, N, M, params)
+        super().__init__(x0_val, N, params)
         self.ocp=self.formulate_ocp()
         self.ocp_solver = AcadosOcpSolver(self.ocp, verbose=False)
         self.dt_old_param=1000
@@ -206,7 +206,6 @@ class Controller_Acados(Controller):
             #print(self.ocp_solver.get_cost())
             # Extract state and control trajectories
             simX, simU,simP = get_x_u_traj(self.ocp_solver, self.N)
-
 
             # Update initial state for next iteration (with beta adjustment)
             self.x0_val = np.array([

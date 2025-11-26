@@ -1,5 +1,5 @@
 class Controller:
-    def __init__(self, x0_val, N, M, params):
+    def __init__(self, x0_val, N, params):
         """
         Generic MPC controller base class.
         This class defines common properties and the interface for
@@ -9,7 +9,6 @@ class Controller:
         # --- Initialization ---
         self.x0_val = x0_val      # Initial state vector
         self.N = N                # Prediction horizon
-        self.M = M                # Control horizon or control dimension
         
         # --- Parameters (loaded from dictionary) ---
         self.dt_min = params["dt_min"]
