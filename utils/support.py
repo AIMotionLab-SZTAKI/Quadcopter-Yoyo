@@ -54,13 +54,7 @@ def rk4_step(state, u,dt):
     return state_next, L_step
 
 
-def multiple_rk4_steps(state, h_ddot,dt):
-    state_k = state
-    Q = 0
-    for _ in range(M):
-        state_k, L_step = rk4_step(state_k, h_ddot,dt)
-        Q = Q + L_step*dt  # integrált költség = ∫u^2 dt
-    return state_k, Q
+
 
 def simulate(state_init, T, dt):
     states = []
@@ -106,73 +100,101 @@ def simualtion_verdict(state_init, T, dt_1,dt_2):
 
 
 
-def visualize_results_casadi(w_opt):
+def visualize_results_casadi(w_opt, N):
+    # Feldarabolás
     [theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, dt_opt] = disassemble(w_opt)
-    tgrid = np.linspace(0, N * dt_opt, int((N / M) + 1))
+    tgrid = np.linspace(0, N * dt_opt, N + 1)
 
-    # 4 sor, 1 oszlop, közös x tengely
-    fig, axs = plt.subplots(4, 1, figsize=(10, 10), sharex=True)
-    fig.suptitle("Optimal Trajectories", fontsize=14)
+    # --- 4 subplot, közös x tengely, constrained layout ---
+    fig, axs = plt.subplots(4, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
+    fig.suptitle("Optimized Trajectories", fontsize=16)
 
-    # 1. subplot: theta és theta_dot
-    axs[0].plot(tgrid, theta_opt, '--', label="theta")
-    axs[0].plot(tgrid, theta_dot_opt, '--', label="theta_dot")
+
+    # --- 1. subplot: yoyo angular dynamics ---
+    axs[0].plot(tgrid, theta_opt, '--', label="Angle")
+    axs[0].plot(tgrid, theta_dot_opt, '--', label="Angular velocity")
+    axs[0].set_ylabel(r"$\theta$ [rad],  $\dot{\theta}$ [rad/s]")
+    axs[0].set_title("Yoyo angular dynamics")
+    axs[0].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[0].grid()
-    axs[0].legend()
 
-    # 2. subplot: h és yoyo_height
-    axs[1].plot(tgrid, h_opt, '--', label="h")
-    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="yoyo_height")
+    # --- 2. subplot: yoyo height and drone hanging dynamics ---
+    axs[1].plot(tgrid, h_opt, '--', label="Drone height")
+    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
+    axs[1].set_ylabel(r"$h$ [m], $z$ [m]")
+    axs[1].set_title("Yoyo height and drone height")
+    axs[1].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[1].grid()
-    axs[1].legend()
 
-    # 3. subplot: h_dot
-    axs[2].plot(tgrid, h_dot_opt, '--', label="h_dot")
+    # --- 3. subplot: vertical velocity ---
+    axs[2].plot(tgrid, h_dot_opt, '--', label="Vertical velocity")
+    axs[2].set_ylabel(r"$\dot{h}$ [m/s]")
+    axs[2].set_title("Vertical velocity")
+    axs[2].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[2].grid()
-    axs[2].legend()
 
-    # 4. subplot: h_ddot (lépcsős)
-    axs[3].step(tgrid[:-1], h_ddot_opt, where="post", label="h_ddot")
+    # --- 4. subplot: vertical acceleration (control input) ---
+    axs[3].step(tgrid[:-1], h_ddot_opt, where="post", label="Control input")
+    axs[3].set_ylabel(r"$\ddot{h}$ [m/s²]")
+    axs[3].set_title("Control input")
+    axs[3].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[3].grid()
-    axs[3].legend()
+
     axs[3].set_xlabel("Time [s]")
 
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    # --- Save as SVG ---
+    plt.savefig("casadi_optimized_trajectories.svg", format="svg")
+
     plt.show()
 
 
 
-def visualize_results_acados(x_opt,u_opt,N,Tf):
-    tgrid = np.linspace(0,Tf,N)
-    [theta_opt, theta_dot_opt, h_opt, h_dot_opt] =[x_opt[:,0],x_opt[:,1],x_opt[:,2],x_opt[:,3]] 
-    # 4 sor, 1 oszlop, közös x tengely
-    fig, axs = plt.subplots(4, 1, figsize=(10, 10), sharex=True)
-    fig.suptitle("Optimal Trajectories", fontsize=14)
 
-    # 1. subplot: theta és theta_dot
-    axs[0].plot(tgrid, theta_opt, '--', label="theta")
-    axs[0].plot(tgrid, theta_dot_opt, '--', label="theta_dot")
+def visualize_results_acados(x_opt, u_opt, N, Tf):
+    tgrid = np.linspace(0, Tf, N)
+
+    theta_opt      = x_opt[:, 0]
+    theta_dot_opt  = x_opt[:, 1]
+    h_opt          = x_opt[:, 2]
+    h_dot_opt      = x_opt[:, 3]
+
+    fig, axs = plt.subplots(3, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
+    fig.suptitle("Optimized Trajectories", fontsize=16)
+
+
+    # --- 1. subplot: yoyo angular dynamics ---
+    axs[0].plot(tgrid, theta_opt, '--', label="Angle")
+    axs[0].plot(tgrid, theta_dot_opt, '--', label="Angular velocity")
+    axs[0].set_ylabel(r"$\theta$ [rad],  $\dot{\theta}$ [rad/s]")
+    axs[0].set_title("Yoyo angular dynamics")
+    axs[0].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[0].grid()
-    axs[0].legend()
 
-    # 2. subplot: h és yoyo_height
-    axs[1].plot(tgrid, h_opt, '--', label="h")
-    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="yoyo_height")
+    # --- 2. subplot: yoyo height and drone hanging dynamics ---
+    axs[1].plot(tgrid, h_opt, '--', label="Drone height")
+    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
+    axs[1].set_ylabel(r"$h$ [m], $z$ [m]")
+    axs[1].set_title("Yoyo height and drone height")
+    axs[1].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[1].grid()
-    axs[1].legend()
 
-    # 3. subplot: h_dot
-    axs[2].plot(tgrid, h_dot_opt, '--', label="h_dot")
+    # --- 3. subplot: control input ---
+    axs[2].step(tgrid[:-1], u_opt, where="post", label="Control input")
+    axs[2].set_ylabel(r"$\ddot{h}$ [m/s$^2$],  $u$ [m/s$^2$]")
+    axs[2].set_title("Control input")
+    axs[2].legend(loc="upper left", fontsize=8, framealpha=0.6)
     axs[2].grid()
-    axs[2].legend()
 
-    # 4. subplot: h_ddot (lépcsős)
-    axs[3].step(tgrid[:-1], u_opt, where="post", label="h_ddot")
-    axs[3].grid()
-    axs[3].legend()
-    axs[3].set_xlabel("Time [s]")
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    axs[2].set_xlabel("Time [s]")
+
+    # --- Save as SVG ---
+    plt.savefig("optimized_trajectories.svg", format="svg")
+
     plt.show()
+
+
+
+
 
 
 def save_data(w_opt):
@@ -188,29 +210,95 @@ def save_data(w_opt):
         writer = csv.writer(file)
         writer.writerow(head)      
         writer.writerows(csvdata)  
-def interpolation(h_opt,h_dot_opt, h_ddot_opt,dt_opt,dt_update,N,M):
-    T=(len(h_opt)*dt_opt)
-    time=np.linspace(0,T,int(N/M)+1)
-    s_1=interp1d(time,h_opt,'cubic')
-    s_2=interp1d(time,h_dot_opt,'cubic')
-    time=np.linspace(0,T,int(N/M))
+def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, N):
 
-    s_3=interp1d(time,h_ddot_opt,'cubic')
-    time_sampe=np.linspace(0,T,int(T/dt_update))
-    h_opt_interp=s_1(time_sampe)
-    h_dot_opt_interp=s_2(time_sampe)
-    h_ddot_opt_interp=s_3(time_sampe)
+    # ======== 1) Első iteráció, nagy dt_old ========
+    if dt_old > 100:
+        
+        T = len(h_opt) * dt_opt
+        
+        time = np.linspace(0, T, N+1)
 
-    return [h_opt_interp,h_dot_opt_interp,h_ddot_opt_interp]
+        s_1 = interp1d(time, h_opt, kind='cubic')
+        s_2 = interp1d(time, h_dot_opt, kind='cubic')
+        s_3 = interp1d(np.linspace(0, T, N), h_ddot_opt, kind='cubic')
+
+        time_sample = np.linspace(0, T, int(T/0.001))
+
+        return [
+            s_1(time_sample),
+            s_2(time_sample),
+            s_3(time_sample),
+        ]
+
+
+    # ======== 2) Második és további iterációk ========
+    # régi dt szerinti hossz meghatározása
+    T_old = 0.0
+    N_old = 0
+    while T_old < max_computing_time:
+        T_old += dt_old
+        N_old += 1
+
+    # time régi dt-hez
+    time_old = np.linspace(0, T_old, N_old)
+
+    # Interpoláció régi részre
+    s_1_old = interp1d(time_old, h_opt[:N_old],  kind='linear')
+    s_2_old = interp1d(time_old, h_dot_opt[:N_old], kind='linear')
+    s_3_old = interp1d(time_old, h_ddot_opt[:N_old], kind='linear')
+
+    time_sample_old = np.linspace(0, T_old, int(T_old/0.001))
+
+    h_opt_interp_old   = s_1_old(time_sample_old)
+    h_dot_interp_old   = s_2_old(time_sample_old)
+    h_ddot_interp_old  = s_3_old(time_sample_old)
+
+    # ===== 3) új dt szerinti rész interpoláció =====
+    T_new = len(h_opt)*dt_opt - T_old
+    N_new = N - N_old
+
+    time_new_h      = np.linspace(0, T_new, N_new+1)
+    time_new_h_ddot = np.linspace(0, T_new, N_new)
+
+    s_1_new = interp1d(time_new_h,      h_opt[N_old:],      kind='cubic')
+    s_2_new = interp1d(time_new_h,      h_dot_opt[N_old:],  kind='cubic')
+    s_3_new = interp1d(time_new_h_ddot, h_ddot_opt[N_old:], kind='cubic')
+
+    time_sample_new = np.linspace(0, T_new, int(T_new/0.001))
+
+    h_opt_interp_new   = s_1_new(time_sample_new)
+    h_dot_interp_new   = s_2_new(time_sample_new)
+    h_ddot_interp_new  = s_3_new(time_sample_new)
+
+    # ===== 4) végeredmény összefűzése =====
+    return [
+        np.concatenate([h_opt_interp_old,  h_opt_interp_new]),
+        np.concatenate([h_dot_interp_old,  h_dot_interp_new]),
+        np.concatenate([h_ddot_interp_old, h_ddot_interp_new]),
+    ]
     
 def get_x_u_traj(ocp_solver: Union[AcadosOcpSolver, AcadosCasadiOcpSolver], N_horizon: int):
     ocp = ocp_solver.acados_ocp if isinstance(ocp_solver, AcadosOcpSolver) else ocp_solver.ocp
     simX = np.zeros((N_horizon+1, ocp.dims.nx))
     simU = np.zeros((N_horizon, ocp.dims.nu))
+    simP = np.zeros((N_horizon, ocp.dims.np))
     for i in range(N_horizon):
         simX[i,:] = ocp_solver.get(i, "x")
         simU[i,:] = ocp_solver.get(i, "u")
+        simP[i,:] = ocp_solver.get(i, "p")
     simX[N_horizon,:] = ocp_solver.get(N_horizon, "x")
 
-    return simX, simU
+    return simX, simU, simP
 
+def get_hddot_opt_from_simU_and_simP(simU,simP,N,dead_time,dt_old):
+    h_ddot_opt=np.zeros(N)
+    for i in range(N):
+
+        if dt_old*(i+0.05)<dead_time:
+            h_ddot_opt[i]=simP[i,1]
+        else:
+            h_ddot_opt[i]=simU[i]
+    h_ddot_opt.squeeze()
+    return h_ddot_opt
+        

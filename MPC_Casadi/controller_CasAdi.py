@@ -67,7 +67,7 @@ class Controller_CasAdi(Controller):
             lbw += [self.U_min]
             ubw += [self.U_max]
 
-            if (k+(0.005))*self.dt_old_param<max_computing_time_acados:
+            if (k+(0.005))*self.dt_old_param<max_computing_time:
                 g += [h_ddot_k - self.u_old_param[k]]
                 lbg += [0]
                 ubg += [0]
@@ -176,6 +176,8 @@ class Controller_CasAdi(Controller):
             [_,_,h_opt,h_dot_opt,h_ddot_opt,dt_opt]=disassemble(w_opt)
             self.dt_old_param=dt_opt
             self.u_old_param=h_ddot_opt
-            visualize_results_casadi(w_opt)
+            print(dt_opt)
+
+            visualize_results_casadi(w_opt,N)
     
 

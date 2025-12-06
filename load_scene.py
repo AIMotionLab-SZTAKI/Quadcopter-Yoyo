@@ -31,6 +31,6 @@ if __name__ == "__main__":
     sim = simulator.Simulator(scn)
     
     with sim.launch(fps=100,with_display=False):
-        while sim.data.time<50:
+        while sim.data.time<100:
             
             sim.tick()  

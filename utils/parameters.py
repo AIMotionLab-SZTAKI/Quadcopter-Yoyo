@@ -1,44 +1,42 @@
 import numpy as np
 import casadi as ca
+# === Physical parameters ===
+L = 0.6             # Length of the pendulum or rope (meters)
+m = 0.045           # Mass (kg)
+r0 = 0.005          # Initial radius or reference length (meters)
+J = 0.00003         # Moment of inertia (kg*m^2)
+alpha = 0.0000165   # Linear stiffness or system parameter
+g = 9.81            # Gravitational acceleration (m/s^2)
+beta = 0.85         # Damping coefficient
 
-# === Fizikai paraméterek ===
-L = 0.6
-m = 0.045
-r0 = 0.005
-J = 0.00003
-alpha = 0.0000165
-g = 9.81
-beta = 0.85
+# === MPC parameters ===
+dt_max = 0.05       # Maximum allowed time step
+dt_min = 0.01      # Minimum allowed time step
+N = 100              # Prediction horizon length (number of shooting nodes)
 
-# === MPC paraméterek ===
-dt_max = 0.05
-dt_min = 0.001
-N = 60
-M = 1
+U_min = -g           # Minimum control input
+U_max = 5.5          # Maximum control input
 
-U_min = -5.
-U_max = 5.
+h_min = 0.7         # Minimum height
+h_max = 1.8         # Maximum height
 
-h_min = 0.7
-h_max = 1.8
+# === Initial values ===
+x0_val = np.array([0, 100, 1, 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
+x0_init = np.zeros([N, 5]).flatten()  # Initial guess for the solver
+x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 
-# === Kezdőértékek ===
-x0_val = np.array([0, 100, 1, 0, dt_min])
-x0_init = np.zeros([int(N / M), 5]).flatten()
-x0_init = np.concatenate([x0_init, x0_val.flatten()])
-
-# === Célállapot ===
+# === Target (reference) state ===
 theta_ref = 0
-theta_dot_ref = x0_val[1] / (-beta)
+theta_dot_ref = x0_val[1] / (-beta)   # Reference angular velocity computed from initial condition
 h_ref = 1
-h_dot_ref = 1
+h_dot_ref = 0.0
 
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])
-max_computing_time = 0.25
+max_computing_time = 0.05       # Max time per ACADOS solve (seconds)
 
-# === Paraméter-szótár a Controller osztályhoz ===
+# === Parameter dictionary for the Controller class ===
 params = {
-    # Fizikai paraméterek
+    # Physical parameters
     "L": L,
     "m": m,
     "r0": r0,
@@ -47,15 +45,15 @@ params = {
     "g": g,
     "beta": beta,
 
-    # MPC paraméterek
+    # MPC parameters
     "dt_min": dt_min,
     "dt_max": dt_max,
     "U_min": U_min,
     "U_max": U_max,
     "h_min": h_min,
     "h_max": h_max,
-    "x_target": ca.DM(x_target),
+    "x_target": ca.DM(x_target),   # ACADOS-friendly reference state
 
-    # Egyéb beállítás
+    # Other settings
     "max_computing_time": max_computing_time
 }

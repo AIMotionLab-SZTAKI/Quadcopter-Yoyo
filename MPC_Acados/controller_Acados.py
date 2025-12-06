@@ -50,7 +50,7 @@ class Controller_Acados(Controller):
 
 
         # --- Activation for the control input
-        activation =  0.5*(1 + ca.tanh(((node_index+0.05) * dt_old - max_computing_time_acados)/0.005))
+        activation =  0.5*(1 + ca.tanh(((node_index+0.05) * dt_old - max_computing_time)/0.005))
 
 
         # --- Dynamics equation ---
@@ -166,7 +166,7 @@ class Controller_Acados(Controller):
 
         h_opt=simX[:,2]
         h_dot_opt=simX[:,3]
-        simU=get_hddot_opt_from_simU_and_simP(simU,simP,N,max_computing_time_acados,self.dt_old_param)
+        simU=get_hddot_opt_from_simU_and_simP(simU,simP,N,max_computing_time,self.dt_old_param)
         dt_opt=simX[0,-1]
         self.dt_old_param=dt_opt
         self.u_old_param=np.squeeze(simU)
@@ -215,12 +215,14 @@ class Controller_Acados(Controller):
                 simX[-1,3],
                 simX[-1,4]
             ])
-            simU=get_hddot_opt_from_simU_and_simP(simU,simP,N,max_computing_time_acados,self.dt_old_param)
+            simU=get_hddot_opt_from_simU_and_simP(simU,simP,N,max_computing_time,self.dt_old_param)
             dt_opt=simX[0,-1]
             self.dt_old_param=dt_opt
             self.u_old_param=np.squeeze(simU)
             # Optional: visualize results
-          
+            print(dt_opt)
+            t_total = self.ocp_solver.get_stats('time_tot')
+            print(f"Összes megoldási idő: {t_total*1000:.3f} ms")
             visualize_results_acados(simX, simU, N+1, simX[0,-1]*N)
 
 
