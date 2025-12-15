@@ -100,58 +100,85 @@ def simualtion_verdict(state_init, T, dt_1,dt_2):
 
 
 
-def visualize_results_casadi(w_opt, N):
-    # Feldarabolás
-    [theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, dt_opt] = disassemble(w_opt)
-    tgrid = np.linspace(0, N * dt_opt, N + 1)
+def visualize_results_casadi(w_opt, N, cyclenumber, Tf, dt_opt_cat, u_opt):
+    """
+    Visualize MPC results with multiple dt_opt periods.
 
-    # --- 4 subplot, közös x tengely, constrained layout ---
+    Args:
+        w_opt: concatenated optimization vector from all cycles
+        N: number of steps per cycle
+        cyclenumber: total number of cycles
+        Tf: total time
+        dt_opt_cat: array of dt_opt values per cycle (1D)
+        u_opt: concatenated control inputs
+    """
+    # Feldarabolás
+    [theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, _] = disassemble(w_opt)
+
+    tgrid = np.linspace(0, Tf, len(theta_opt))
+
+    # --- 4 subplot, közös x tengely ---
     fig, axs = plt.subplots(4, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
     fig.suptitle("Optimized Trajectories", fontsize=16)
 
+    # --- MPC ciklushatárok (függőleges vonalak) ---
+    mpc_times = []
+    cumulative_time = 0.0
+    for dt in dt_opt_cat:
+        cumulative_time += 100 * dt
+        mpc_times.append(cumulative_time)
 
-    # --- 1. subplot: yoyo angular dynamics ---
+    # --- 1. subplot ---
     axs[0].plot(tgrid, theta_opt, '--', label="Angle")
     axs[0].plot(tgrid, theta_dot_opt, '--', label="Angular velocity")
     axs[0].set_ylabel(r"$\theta$ [rad],  $\dot{\theta}$ [rad/s]")
     axs[0].set_title("Yoyo angular dynamics")
     axs[0].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[0].grid()
 
-    # --- 2. subplot: yoyo height and drone hanging dynamics ---
+    # --- 2. subplot ---
     axs[1].plot(tgrid, h_opt, '--', label="Drone height")
     axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
     axs[1].set_ylabel(r"$h$ [m], $z$ [m]")
     axs[1].set_title("Yoyo height and drone height")
     axs[1].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[1].grid()
 
-    # --- 3. subplot: vertical velocity ---
+    # --- 3. subplot ---
     axs[2].plot(tgrid, h_dot_opt, '--', label="Vertical velocity")
     axs[2].set_ylabel(r"$\dot{h}$ [m/s]")
     axs[2].set_title("Vertical velocity")
     axs[2].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[2].grid()
 
-    # --- 4. subplot: vertical acceleration (control input) ---
-    axs[3].step(tgrid[:-1], h_ddot_opt, where="post", label="Control input")
-    axs[3].set_ylabel(r"$\ddot{h}$ [m/s²]")
+    # --- 4. subplot ---
+    axs[3].step(tgrid[:-cyclenumber], u_opt, where="post", label="Control input")
+    axs[3].set_ylabel(r"$\ddot{h}$ [m/s^2]")
     axs[3].set_title("Control input")
     axs[3].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[3].grid()
-
     axs[3].set_xlabel("Time [s]")
 
-    # --- Save as SVG ---
-    plt.savefig("casadi_optimized_trajectories.svg", format="svg")
+    # --- MPC ciklushatárok berajzolása ---
+    for ax in axs:
+        for t in mpc_times:
+            ax.axvline(
+                t,
+                color="red",
+                linestyle="--",
+                linewidth=1.0,
+                alpha=0.5  # halvány piros
+            )
 
+    # --- Save ---
+    plt.savefig("casadi_optimized_trajectories.svg", format="svg")
     plt.show()
 
 
 
 
-def visualize_results_acados(x_opt, u_opt, N, Tf):
-    tgrid = np.linspace(0, Tf, N)
+
+
+def visualize_results_acados(x_opt, u_opt, N, cycle_times, Tf, dt_opt_cat):
+
+   
+    tgrid = np.linspace(0, Tf, len(x_opt))  
 
     theta_opt      = x_opt[:, 0]
     theta_dot_opt  = x_opt[:, 1]
@@ -160,7 +187,11 @@ def visualize_results_acados(x_opt, u_opt, N, Tf):
 
     fig, axs = plt.subplots(3, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
     fig.suptitle("Optimized Trajectories", fontsize=16)
-
+    mpc_times = []
+    cumulative_time = 0.0
+    for dt in dt_opt_cat.flatten():  # flatten vagy dt.item()
+        cumulative_time += 100 * dt   # N=100 példa
+        mpc_times.append(cumulative_time)
 
     # --- 1. subplot: yoyo angular dynamics ---
     axs[0].plot(tgrid, theta_opt, '--', label="Angle")
@@ -168,29 +199,36 @@ def visualize_results_acados(x_opt, u_opt, N, Tf):
     axs[0].set_ylabel(r"$\theta$ [rad],  $\dot{\theta}$ [rad/s]")
     axs[0].set_title("Yoyo angular dynamics")
     axs[0].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[0].grid()
 
-    # --- 2. subplot: yoyo height and drone hanging dynamics ---
+    # --- 2. subplot: yoyo height and drone height ---
     axs[1].plot(tgrid, h_opt, '--', label="Drone height")
     axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
     axs[1].set_ylabel(r"$h$ [m], $z$ [m]")
     axs[1].set_title("Yoyo height and drone height")
     axs[1].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[1].grid()
 
     # --- 3. subplot: control input ---
-    axs[2].step(tgrid[:-1], u_opt, where="post", label="Control input")
+    axs[2].step(tgrid[:-cycle_times], u_opt, where="post", label="Control input")
     axs[2].set_ylabel(r"$\ddot{h}$ [m/s$^2$],  $u$ [m/s$^2$]")
     axs[2].set_title("Control input")
     axs[2].legend(loc="upper left", fontsize=8, framealpha=0.6)
-    axs[2].grid()
-
     axs[2].set_xlabel("Time [s]")
 
-    # --- Save as SVG ---
-    plt.savefig("optimized_trajectories.svg", format="svg")
+    # --- Függőleges vonalak az N-es ciklusoknál ---
+    for ax in axs:
+        for t in mpc_times:
+            ax.axvline(
+                t,
+                color="red",
+                linestyle="--",
+                linewidth=1.0,
+                alpha=0.5
+            )
 
+    # --- Save as SVG ---
+    plt.savefig("acados_optimized_trajectories.svg", format="svg")
     plt.show()
+
 
 
 

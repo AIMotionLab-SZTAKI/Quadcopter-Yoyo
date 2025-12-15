@@ -186,7 +186,10 @@ class Controller_Acados(Controller):
             cycle_times: number of MPC iterations to run
         """
         # Create OCP and solver once
-       
+        simX_all = []
+        simU_all = []
+        Tf   = 0
+        dt_opt_all=[]
 
         for _ in range(cycle_times):
             # Update initial state for current iteration
@@ -206,7 +209,9 @@ class Controller_Acados(Controller):
             #print(self.ocp_solver.get_cost())
             # Extract state and control trajectories
             simX, simU,simP = get_x_u_traj(self.ocp_solver, self.N)
-
+            simX_all.append(simX)
+            simU_all.append(simU)
+            Tf=Tf+simX[0,-1]*N
             # Update initial state for next iteration (with beta adjustment)
             self.x0_val = np.array([
                 simX[-1,0],
@@ -221,9 +226,15 @@ class Controller_Acados(Controller):
             self.u_old_param=np.squeeze(simU)
             # Optional: visualize results
             print(dt_opt)
+            dt_opt_all.append(dt_opt)
             t_total = self.ocp_solver.get_stats('time_tot')
             print(f"Összes megoldási idő: {t_total*1000:.3f} ms")
-            visualize_results_acados(simX, simU, N+1, simX[0,-1]*N)
+        simX_cat = np.vstack(simX_all)
+        simU_cat = np.vstack(simU_all)
+        dt_opt_cat=np.vstack(dt_opt_all)
+
+
+        visualize_results_acados(simX_cat, simU_cat, N*cycle_times,cycle_times, Tf,dt_opt_cat)
 
 
 

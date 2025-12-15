@@ -154,30 +154,50 @@ class Controller_CasAdi(Controller):
         Args:
             cyclenumber: number of iterations to run the MPC loop
         """
+        w_all = []
+        dt_opt_all = []  # dt_opt értékek gyűjtése
+        u_all = []       # opcionális: h_ddot gyűjtése, ha vizualizálni akarjuk
+
         for _ in range(cyclenumber):
             # Solve the optimization problem
             prob, w, lbw, ubw, lbg, ubg = self.build_ocp()
 
-        # Create IPOPT solver
+            # Create IPOPT solver
             solver = ca.nlpsol('solver', 'ipopt', prob)
 
-        # Solve NLP with initial guess and bounds
+            # Solve NLP with initial guess and bounds
             sol = solver(x0=self.x0_init, lbx=lbw, ubx=ubw, lbg=lbg, ubg=ubg)
-            
+
             w_opt = sol['x'].full().flatten()
+            w_all.append(w_opt)
+
             # Update current state for the next iteration
             self.x0_val[0] = w_opt[-4]
             self.x0_val[1] = w_opt[-3] * -self.beta
             self.x0_val[2] = w_opt[-2]
             self.x0_val[3] = w_opt[-1]
-            self.x0_val[4] = w_opt[0]  # update dt
+            self.x0_val[4] = w_opt[0]  # dt_opt
             self.x0_init = w_opt       # Initialize the problem with the solution
-            # Visualize results (optional)
-            [_,_,h_opt,h_dot_opt,h_ddot_opt,dt_opt]=disassemble(w_opt)
-            self.dt_old_param=dt_opt
-            self.u_old_param=h_ddot_opt
+
+            # Disassemble solution to get states, controls, dt_opt
+            _, _, h_opt, h_dot_opt, h_ddot_opt, dt_opt = disassemble(w_opt)
+
+            dt_opt_all.append(dt_opt.item())  # 1D float érték
+            self.dt_old_param = dt_opt
+            self.u_old_param = h_ddot_opt
+            u_all.append(h_ddot_opt)
             print(dt_opt)
 
-            visualize_results_casadi(w_opt,N)
+        # Concatenate all cycles
+        w_cat = np.concatenate(w_all)
+        u_cat = np.concatenate(u_all)
+        dt_opt_cat = np.array(dt_opt_all)  # 1D tömb
+
+        # Total time: összeg az összes ciklus dt_opt-jéből
+        Tf = sum([N * dt for dt in dt_opt_cat])
+
+        # Visualize with CasADi version (mpc_times automatikusan kezeli dt_opt_cat-t)
+        visualize_results_casadi(w_cat, N * cyclenumber, cyclenumber, Tf, dt_opt_cat, u_cat)
+
     
 
