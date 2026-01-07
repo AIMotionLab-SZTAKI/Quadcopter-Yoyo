@@ -6,21 +6,14 @@ import numpy as np
 #Multiphase ocp 
 class Controller_Acados(Controller):
     def __init__(self, x0_val, N, params):
-        """
-        Initialize the ACADOS-based controller.
-        """
-        
+
         super().__init__(x0_val, N, params)
         self.ocp=self.formulate_ocp()
         self.ocp_solver = AcadosOcpSolver(self.ocp, verbose=False)
         self.dt_old_param=1000
         self.u_old_param=np.zeros(N)
     def create_model(self):
-        """
-        Create the ACADOS model for the system dynamics.
-        Returns:
-            model: AcadosModel object
-        """
+
         model = AcadosModel()
         model.name = "yoyo_model"
 
@@ -94,7 +87,7 @@ class Controller_Acados(Controller):
         ocp.solver_options.tf = N
 
         # --- Cost function weights ---
-        Q_mat =  100*np.diag([1, 10, 100, 10, 0])   # Terminal state weights
+        Q_mat =  100*np.diag([0, 10, 0, 100, 0])   # Terminal state weights
         R_mat = np.diag([1])                              # Running cost weight on control input
 
         # --- Path cost (LINEAR_LS) ---
@@ -128,6 +121,13 @@ class Controller_Acados(Controller):
         ])
         ocp.constraints.lbx = np.array([0, h_min, dt_min])
         ocp.constraints.ubx = np.array([105, h_max, dt_max])
+
+
+        # --- Terimante state constraints (only real states) ---
+        ocp.constraints.idxbx_e = np.array([0,2])
+        ocp.constraints.lbx_e = np.array([x_target[0],x_target[2]])
+        ocp.constraints.ubx_e = np.array([x_target[0],x_target[2]])
+
 
         # --- Solver options ---
         ocp.solver_options.qp_solver = 'PARTIAL_CONDENSING_HPIPM'

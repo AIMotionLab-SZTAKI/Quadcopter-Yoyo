@@ -66,7 +66,6 @@ class Controller_CasAdi(Controller):
             w += [h_ddot_k]
             lbw += [self.U_min]
             ubw += [self.U_max]
-
             if (k+(0.005))*self.dt_old_param<max_computing_time:
                 g += [h_ddot_k - self.u_old_param[k]]
                 lbg += [0]
@@ -87,29 +86,40 @@ class Controller_CasAdi(Controller):
 
                 
 
-            else:              
+            else:
                 # Evaluate dynamics and incremental cost
 
                 Fk = F(state_k, h_ddot_k, dt)
                 state_k_end = Fk[0]
                 J += Fk[1]
 
-                # New state variable for the next step
+                    # New state variable for the next step
                 state_k = ca.MX.sym(f'state_{k+1}', 4)
                 w += [state_k]
                 lbw += [0, -ca.inf, self.h_min, -ca.inf]
                 ubw += [105, ca.inf, self.h_max, ca.inf]
 
+            
+
                 # Dynamics equality constraint: next state must match RK4 prediction
                 g += [state_k_end - state_k]
                 lbg += [0, 0, 0, 0]
                 ubg += [0, 0, 0, 0]
+                
+            
 
-                # Terminal cost on last step
+                    # Terminal cost on last step
                 if k == self.N - 1:
-                    Q_terminal = 100*ca.diag(ca.DM([1, 10, 100, 10]))
-                    err = state_k_end - self.x_target
-                    J +=  ca.mtimes([err.T, Q_terminal, err])
+                        
+                        g += [state_k_end[0],state_k[2]-1]
+                        lbg += [0,0]
+                        ubg += [0,0]
+
+                        
+                        Q_terminal = 100*ca.diag(ca.DM([10, 100]))
+                        err = (state_k_end - self.x_target)[[1, 3]]
+                        J +=  ca.mtimes([err.T, Q_terminal, err])
+                    
 
         # Build NLP problem dictionary
         prob = {'f': J, 'x': ca.vertcat(*w), 'g': ca.vertcat(*g)}
@@ -186,7 +196,7 @@ class Controller_CasAdi(Controller):
             self.dt_old_param = dt_opt
             self.u_old_param = h_ddot_opt
             u_all.append(h_ddot_opt)
-            print(dt_opt)
+            print(x0_val)
 
         # Concatenate all cycles
         w_cat = np.concatenate(w_all)
