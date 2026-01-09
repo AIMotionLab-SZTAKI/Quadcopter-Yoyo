@@ -22,7 +22,7 @@ h_max = 1.8         # Maximum height
 
 # === Initial values ===
 x0_val = np.array([0, 100, 1, 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
-x0_init = np.zeros([N, 5]).flatten()  # Initial guess for the solver
+x0_init = np.zeros([N, 5]).flatten()  # Initial guess for the solver (For the Ipopt solver)
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 
 # === Target (reference) state ===
@@ -57,3 +57,5 @@ params = {
     # Other settings
     "max_computing_time": max_computing_time
 }
+z_dot=x0_val[3]+(r0+alpha*x0_val[0])*x_target[1]
+E_nom=1/2*m*z_dot**2+1/2*J*x_target[1]**2
