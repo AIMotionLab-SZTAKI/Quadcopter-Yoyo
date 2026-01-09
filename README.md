@@ -37,6 +37,7 @@ cd Quadcopter-Yoyo
 python3 -m venv venv
 source venv/bin/activate
 ```
+After that, download the dependecies in the requirements.txt.
 
 ### Usage
 
