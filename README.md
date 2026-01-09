@@ -37,7 +37,7 @@ cd Quadcopter-Yoyo
 python3 -m venv venv
 source venv/bin/activate
 ```
-After that, download the dependecies in the requirements.txt.
+After that, install the dependencies listed in `requirements.txt`. Make sure that **ACADOS** and **AiMotionLab-Virtual** are already installed, as described in **Step 0**.
 
 ### Usage
 
