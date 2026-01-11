@@ -6,7 +6,8 @@ which implements a trajectory optimization planner.
 
 The documentation for this work can be found in **Yoyo-drone.pdf**.
 
-yoyo_demo.gif
+![Yoyo drone demo](yoyo_drone.gif)
+
 
 ### Installation
 
