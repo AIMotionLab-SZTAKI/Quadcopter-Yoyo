@@ -12,7 +12,7 @@ import pandas as pd
 from aiml_virtual.simulated_object.dynamic_object.controlled_object.drone import bumblebee
 from utils import parameters, support
 from controller import Controller
-
+from utils.support import rk4_step
 
 class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
     """
@@ -136,9 +136,14 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
             self.update_control()
 
         # Apply interpolated MPC trajectory
-        self.h = self.h_opt_interp[self.index_control]
-        self.h_dot = self.h_dot_opt_interp[self.index_control]
-        self.h_ddot = self.h_ddot_opt_interp[self.index_control]
+        if len(self.h_opt_interp)==0 or len(self.h_dot_opt_interp)==0 or len(self.h_ddot_opt_interp)==0:
+                self.h=1
+                self.h_ddot=0
+                self.h_ddot=0
+        else:
+            self.h = self.h_opt_interp[self.index_control]
+            self.h_dot = self.h_dot_opt_interp[self.index_control]
+            self.h_ddot = self.h_ddot_opt_interp[self.index_control]
         self.index_control += 1
 
         # Detect yoyo impact condition
@@ -170,6 +175,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.ctrl_output = self.controller.compute_control(
             state=self.state, setpoint=setpoint
         )
+
 
         # Log data
         self.save_drone_state_to_csv()
@@ -227,7 +233,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         cur_pos = self.state['pos']
         cur_vel = self.state['vel']
         cur_acc = self.state['acc']
-
+        
         # Impact / bounce condition
         if self.theta <= 0 and self.theta_dot < 0:
             self.T_imp = round(
@@ -245,11 +251,13 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
                 cur_acc[2] +
                 (self.alpha * self.theta_dot ** 2) * (self.r_theta * self.theta_ddot)
             )
-            self.theta_ddot = -self.T * self.r_theta / self.J_yoyo
-            self.theta_dot += self.theta_ddot * self.dt
-
-        # Integrate yoyo states
-        self.theta += self.theta_dot * self.dt
+        state=np.vstack((self.theta, self.theta_dot, self.h, self.h_dot))
+        next_state, _ =rk4_step(state,self.h_ddot,self.dt)
+        self.theta     = float(next_state[0])
+        self.theta_dot = float(next_state[1])
+        self.theta_ddot = -self.T * self.r_theta / self.J_yoyo
+   
+        
 
         self.z = (
             cur_pos[2] - self.L +

@@ -107,13 +107,13 @@ class Controller_CasAdi(Controller):
                 # Free optimization using variable dt
                 Fk = F(state_k, h_ddot_k, dt)
                 state_k_end = Fk[0]
-                J += Fk[1]
+                J += Fk[1] 
 
-                # New state variable
+
                 state_k = ca.MX.sym(f'state_{k+1}', 4)
                 w += [state_k]
                 lbw += [0, -ca.inf, self.h_min, -ca.inf]
-                ubw += [105, ca.inf, self.h_max, ca.inf]
+                ubw += [theta_max+0.01, ca.inf, self.h_max, ca.inf]
 
                 # Dynamics constraint
                 g += [state_k_end - state_k]
@@ -123,13 +123,11 @@ class Controller_CasAdi(Controller):
                 # Terminal constraints and terminal cost
                 if k == self.N - 1:
                     g += [state_k_end[0], state_k[2] - 1]
-                    lbg += [0, 0]
-                    ubg += [0, 0]
-
+                    lbg += [0, -0.01]
+                    ubg += [0, 0.01]
                     Q_terminal = 100 * ca.diag(ca.DM([10, 100]))
                     err = (state_k_end - self.x_target)[[1, 3]]
                     J += ca.mtimes([err.T, Q_terminal, err])
-
         # Assemble the NLP problem
         prob = {'f': J, 'x': ca.vertcat(*w), 'g': ca.vertcat(*g)}
         return prob, w, lbw, ubw, lbg, ubg
@@ -159,13 +157,12 @@ class Controller_CasAdi(Controller):
 
         # Extract solution components
         _, _, h_opt, h_dot_opt, h_ddot_opt, dt_opt = disassemble(w_opt)
-
         # Update warm start information
         self.x0_init = w_opt
         self.x0_val[-1] = dt_opt
         self.dt_old_param = dt_opt
         self.u_old_param = h_ddot_opt
-
+        
         # Interpolate trajectories
         h_i, h_dot_i, h_ddot_i = interpolation(
             h_opt, h_dot_opt, h_ddot_opt,
@@ -199,19 +196,16 @@ class Controller_CasAdi(Controller):
             self.x0_val[2] = w_opt[-2]
             self.x0_val[3] = w_opt[-1]
             self.x0_val[4] = w_opt[0]   # Optimized dt
-
+            
             self.x0_init = w_opt
 
             # Extract optimized values
-            _, _, h_opt, h_dot_opt, h_ddot_opt, dt_opt = disassemble(w_opt)
-
+            theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, dt_opt = disassemble(w_opt)
             dt_opt_all.append(dt_opt.item())
             self.dt_old_param = dt_opt
             self.u_old_param = h_ddot_opt
             u_all.append(h_ddot_opt)
-
-            print(x0_val)
-
+                      
         # Concatenate results from all cycles
         w_cat = np.concatenate(w_all)
         u_cat = np.concatenate(u_all)

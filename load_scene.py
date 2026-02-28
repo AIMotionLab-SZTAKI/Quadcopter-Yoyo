@@ -30,6 +30,7 @@ xml_directory = aiml_virtual.xml_directory
 
 from aiml_virtual import scene, simulator
 from drone_yoyo_model import yoyo_bumblebee_MPC
+from drone_yoyo_model import yoyo_hand_MPC
 
 from controller import Controller
 from MPC_Casadi.controller_CasAdi import Controller_CasAdi
@@ -43,23 +44,21 @@ if __name__ == "__main__":
 
     # Create an empty simulation scene with a checkerboard ground
     scn = scene.Scene(
-        os.path.join(xml_directory, "empty_checkerboard.xml"),
-        save_filename="result.xml"
+        os.path.join(xml_directory, "empty_checkerboard.xml")
     )
-
     # Instantiate the MPC controller
     # CasADi-based controller (currently active)
     C = Controller_CasAdi(x0_val, x0_init, N, params)
 
     # ACADOS-based controller (optional alternative)
-    # C = Controller_Acados(x0_val, N, params)
+    #C = Controller_Acados(x0_val, N, params)
 
     # Create the drone–yoyo system with MPC control
-    bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
-
+    #bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
+    bby = yoyo_hand_MPC.YoyoHand1DOF_MPC(C)
     # Add the object to the scene:
     # position, orientation (quaternion), and color
-    scn.add_object(bby, "0 0 1", "1 0 0 0", "0.5 0.5 0.5 1")
+    scn.add_object(bby, "0 0 1.", "1 0 0 0", "0.5 0.5 0.5 1")
 
     # Set the controller update frequency (1 kHz)
     bby.update_frequency = int(1 / 0.001)
@@ -68,7 +67,6 @@ if __name__ == "__main__":
     sim = simulator.Simulator(scn)
 
     # Launch the simulation
-    with sim.launch(fps=100, with_display=False):
-        # Run the simulation for 100 seconds
-        while sim.data.time < 100:
+    with sim.launch(fps=240, with_display=True) :
+        while sim.data.time < simulation_time and (not sim.display_should_close()):
             sim.tick()

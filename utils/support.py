@@ -320,3 +320,5 @@ def get_hddot_opt_from_simU_and_simP(simU, simP, N, dead_time, dt_old):
 
     h_ddot_opt.squeeze()
     return h_ddot_opt
+def V(x):
+    return 1/2 * params["J"] * (x[1])**2 + 1/2 * params["m"] * (x[3] + x[0]* (params["r0"] +  params["alpha"] * x[0]) )**2 +params["m"] * params["g"] * (params["r0"] * x[0] + params["alpha"]/2 * x[0]**2)
