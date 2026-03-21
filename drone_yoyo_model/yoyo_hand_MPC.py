@@ -91,7 +91,6 @@ class YoyoHand1DOF_MPC(ControlledObject):
                       pos="0 0 0.015", size="0.050 0.010", mass="0.0001")
         ET.SubElement(yoyo_head, "geom", type="cylinder",
                       pos="0 0 -0.015", size="0.050 0.010", mass="0.0001")
-
         # Add yoyo sensors
         sensors.append(ET.Element("framepos", objtype="site",
                                   objname=site_name, name=f"{self.name}_yoyo_pos"))

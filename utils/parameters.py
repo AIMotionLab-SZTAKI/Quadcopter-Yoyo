@@ -1,8 +1,8 @@
 import numpy as np
 import casadi as ca
 # === Physical parameters ===
-L = 0.8128            # Length of the pendulum or rope (meters)
-m = 0.066         # Mass (kg)
+L = 0.5            # Length of the pendulum or rope (meters)
+m = 0.090         # Mass (kg)
 r0 = 0.005          # Initial radius or reference length (meters)
 J = 0.0000628         # Moment of inertia (kg*m^2)
 alpha = 0.0000165   # Linear stiffness or system parameter
@@ -59,4 +59,4 @@ params = {
 }
 z_dot=x0_val[3]+(r0+alpha*x0_val[0])*x_target[1]
 
-simulation_time=10
+simulation_time=20

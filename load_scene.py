@@ -54,8 +54,8 @@ if __name__ == "__main__":
     #C = Controller_Acados(x0_val, N, params)
 
     # Create the drone–yoyo system with MPC control
-    #bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
-    bby = yoyo_hand_MPC.YoyoHand1DOF_MPC(C)
+    bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
+    #bby = yoyo_hand_MPC.YoyoHand1DOF_MPC(C)
     # Add the object to the scene:
     # position, orientation (quaternion), and color
     scn.add_object(bby, "0 0 1.", "1 0 0 0", "0.5 0.5 0.5 1")
@@ -67,6 +67,6 @@ if __name__ == "__main__":
     sim = simulator.Simulator(scn)
 
     # Launch the simulation
-    with sim.launch(fps=240, with_display=True) :
+    with sim.launch(fps=240, with_display=False) :
         while sim.data.time < simulation_time and (not sim.display_should_close()):
             sim.tick()

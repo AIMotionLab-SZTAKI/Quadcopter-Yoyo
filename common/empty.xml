@@ -1,0 +1,18 @@
+<mujoco model="hand_base">
+
+  
+    <option timestep="0.001" gravity="0 0 -9.81"/>
+
+    <worldbody>
+
+        <body name="hand" pos="0 0 1">
+            <geom type="sphere" size="0.02" rgba="1 0 0 1" mass="0.2"/>
+            <site name="hand_site" pos="0 0 0" size="0.01"/>
+        </body>
+
+    </worldbody>
+
+    <sensor/>
+    <actuator/>
+
+</mujoco>
