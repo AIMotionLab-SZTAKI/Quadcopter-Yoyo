@@ -19,4 +19,4 @@ C_Ac = Controller_Acados(x0_val, N, params)
 
 
 # Run the CasADi-based controller (optional, currently disabled)
-C_Ac.control_loop(40)
+C_Ac.control_loop(10)

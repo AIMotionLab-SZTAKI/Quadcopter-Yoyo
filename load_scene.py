@@ -51,7 +51,7 @@ if __name__ == "__main__":
     C = Controller_CasAdi(x0_val, x0_init, N, params)
 
     # ACADOS-based controller (optional alternative)
-    #C = Controller_Acados(x0_val, N, params)
+    C = Controller_Acados(x0_val, N, params)
 
     # Create the drone–yoyo system with MPC control
     bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
