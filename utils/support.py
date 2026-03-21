@@ -1,11 +1,11 @@
 from .parameters import *                  # Import all physical and model parameters
 import csv                                 # CSV file handling
-from scipy.interpolate import interp1d     # Interpolation utilities
 import matplotlib.pyplot as plt            # Plotting and visualization
 import casadi as ca                        # CasADi symbolic framework
 from acados_template import AcadosOcpSolver, AcadosCasadiOcpSolver
 import numpy as np
 from typing import Union
+from scipy.interpolate import CubicSpline
 
 # --- Dynamics: RK4 integrator ---
 def rk4_step(state, u, dt):
@@ -66,26 +66,6 @@ def rk4_step(state, u, dt):
     return state_next, L_step
 
 
-# --- Open-loop simulation ---
-def simulate(state_init, T, dt):
-    states = []
-    state_k = state_init
-
-    # Store timestep and initial state
-    states.append(np.array(dt).flatten())
-    states.append(np.array(state_k).flatten())
-
-    # Time integration loop
-    for _ in range(int(T/dt)):
-        state_k, _ = rk4_step(state_k, 0, dt)   # zero control input
-        vec = ca.vertcat(state_k, 0)
-        states.append(np.array(vec).flatten())
-
-    # Concatenate all stored states
-    states = np.concatenate(states)
-    return states
-
-
 # Yoyo vertical position as a function of angle and drone height
 yoyo_height = lambda theta, h: h - L + r0*theta + (alpha/2)*theta**2
 
@@ -100,25 +80,6 @@ def disassemble(opt):
     h_ddot_opt = opt[5::5]          # vertical acceleration trajectory
     
     return [theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, dt_opt]
-
-
-# Compare simulations with two different timesteps
-def simualtion_verdict(state_init, T, dt_1, dt_2):
-    states_1 = simulate(state_init, T, dt_1)
-    states_2 = simulate(state_init, T, dt_2)
-
-    [theta_opt_1, _, _, _, _, _] = disassemble(states_1)
-    [theta_opt_2, _, _, _, _, _] = disassemble(states_2)
-
-    tgrid_1 = np.linspace(0, T, int(T/dt_1)+1)
-    tgrid_2 = np.linspace(0, T, int(T/dt_2)+1)
-
-    plt.figure()
-    plt.plot(tgrid_1, theta_opt_1, '-', label=f"theta with dt_1={dt_1}")
-    plt.plot(tgrid_2, theta_opt_2, '-', label=f"theta with dt_2={dt_2}")
-    plt.grid()
-    plt.legend()
-    plt.show()
 
 
 # Visualization of CasADi MPC results
@@ -240,55 +201,68 @@ def save_data(w_opt):
         writer.writerows(csvdata)
 
 
-# Interpolation of trajectories with changing timestep
-def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, N):
+def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, N, dt_target=0.001, max_computing_time=0.1):
+    """
+    Interpolate MPC trajectories using CubicSpline to a fixed simulation timestep (dt_target).
+    Handles old dt_old segment separately for limited computation time.
+    
+    Args:
+        h_opt, h_dot_opt, h_ddot_opt: arrays from OCP
+        dt_opt: new optimal timestep
+        dt_old: previous timestep
+        N: total number of points
+        dt_target: desired simulation timestep
+        max_computing_time: threshold to switch from old dt to new dt
 
-    # --- First iteration: very large dt ---
+    Returns:
+        [h_i, h_dot_i, h_ddot_i]: interpolated trajectories
+    """
+
+    # --- First iteration: very large dt_old, use dt_opt for entire traj ---
     if dt_old > 100:
         T = len(h_opt) * dt_opt
-        time = np.linspace(0, T, N+1)
+        time_pos = np.linspace(0, T, len(h_opt))
+        time_ddot = np.linspace(0, T, len(h_ddot_opt))
+        time_sample = np.arange(0, T + dt_target, dt_target)
 
-        s_1 = interp1d(time, h_opt, kind='cubic')
-        s_2 = interp1d(time, h_dot_opt, kind='cubic')
-        s_3 = interp1d(np.linspace(0, T, N), h_ddot_opt, kind='cubic')
+        s_1 = CubicSpline(time_pos, h_opt, extrapolate=True)
+        s_2 = CubicSpline(time_pos, h_dot_opt, extrapolate=True)
+        s_3 = CubicSpline(time_ddot, h_ddot_opt, extrapolate=True)
 
-        time_sample = np.linspace(0, T, int(T/0.001))
         return [s_1(time_sample), s_2(time_sample), s_3(time_sample)]
 
-    # --- Subsequent iterations ---
-    T_old = 0.0
-    N_old = 0
-    while T_old < max_computing_time:
-        T_old += dt_old
-        N_old += 1
+    # --- Compute number of old steps ---
+    N_old = int(np.floor(max_computing_time / dt_old))
+    T_old = N_old * dt_old
 
     time_old = np.linspace(0, T_old, N_old)
+    time_old_ddot = np.linspace(0, T_old, max(1, N_old-1))
 
-    # Interpolation of old segment
-    s_1_old = interp1d(time_old, h_opt[:N_old], kind='linear')
-    s_2_old = interp1d(time_old, h_dot_opt[:N_old], kind='linear')
-    s_3_old = interp1d(time_old, h_ddot_opt[:N_old], kind='linear')
+    # Old segment splines
+    s_1_old = CubicSpline(time_old, h_opt[:N_old], extrapolate=True)
+    s_2_old = CubicSpline(time_old, h_dot_opt[:N_old], extrapolate=True)
+    s_3_old = CubicSpline(time_old_ddot, h_ddot_opt[:len(time_old_ddot)], extrapolate=True)
+    time_sample_old = np.arange(0, T_old, dt_target)
 
-    time_sample_old = np.linspace(0, T_old, int(T_old/0.001))
+    # --- New segment ---
+    N_new= N-N_old
+    T_new = N_new * dt_opt
 
-    # Interpolation of new segment
-    T_new = len(h_opt)*dt_opt - T_old
-    N_new = N - N_old
+    time_new = np.linspace(0, T_new, N_new)
+    time_new_ddot = np.linspace(0, T_new, max(1, N_new-1))
+    s_1_new = CubicSpline(time_new, h_opt[-N_new:], extrapolate=True)
+    s_2_new = CubicSpline(time_new, h_dot_opt[-N_new:], extrapolate=True)
+    s_3_new = CubicSpline(time_new_ddot, h_ddot_opt[-len(time_new_ddot):], extrapolate=True)
+    time_sample_new = np.arange(dt_target, T_new + dt_target, dt_target) 
 
-    time_new_h = np.linspace(0, T_new, N_new+1)
-    time_new_h_ddot = np.linspace(0, T_new, N_new)
+    # Concatenate old + new
+    h_i = np.concatenate([s_1_old(time_sample_old), s_1_new(time_sample_new)])
+    h_dot_i = np.concatenate([s_2_old(time_sample_old), s_2_new(time_sample_new)])
+    h_ddot_i = np.concatenate([s_3_old(time_sample_old), s_3_new(time_sample_new)])
 
-    s_1_new = interp1d(time_new_h, h_opt[N_old:], kind='cubic')
-    s_2_new = interp1d(time_new_h, h_dot_opt[N_old:], kind='cubic')
-    s_3_new = interp1d(time_new_h_ddot, h_ddot_opt[N_old:], kind='cubic')
+    return [h_i, h_dot_i, h_ddot_i]
 
-    time_sample_new = np.linspace(0, T_new, int(T_new/0.001))
 
-    return [
-        np.concatenate([s_1_old(time_sample_old), s_1_new(time_sample_new)]),
-        np.concatenate([s_2_old(time_sample_old), s_2_new(time_sample_new)]),
-        np.concatenate([s_3_old(time_sample_old), s_3_new(time_sample_new)]),
-    ]
 
 
 # Extract state, control and parameter trajectories from ACADOS solver
@@ -311,14 +285,11 @@ def get_x_u_traj(ocp_solver: Union[AcadosOcpSolver, AcadosCasadiOcpSolver], N_ho
 # Construct vertical acceleration trajectory considering dead time
 def get_hddot_opt_from_simU_and_simP(simU, simP, N, dead_time, dt_old):
     h_ddot_opt = np.zeros(N)
-    print(simU.shape)
     for i in range(N):
         if dt_old * (i + 0.05) < dead_time:
             h_ddot_opt[i] = simP[i, 1]   # parameter-based acceleration
         else:
-            h_ddot_opt[i] = simU[i]      # control-based acceleration
+            h_ddot_opt[i] = simU[i,0]      # control-based acceleration
 
     h_ddot_opt.squeeze()
     return h_ddot_opt
-def V(x):
-    return 1/2 * params["J"] * (x[1])**2 + 1/2 * params["m"] * (x[3] + x[0]* (params["r0"] +  params["alpha"] * x[0]) )**2 +params["m"] * params["g"] * (params["r0"] * x[0] + params["alpha"]/2 * x[0]**2)

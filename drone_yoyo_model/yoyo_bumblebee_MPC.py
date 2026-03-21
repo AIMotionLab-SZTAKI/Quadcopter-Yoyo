@@ -61,7 +61,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.csvdata = []
         self.max_computing_time = parameters.max_computing_time
         self.switch = 0
-
+        self.time=0
         # --- Controller instance ---
         self.control = controller
 
@@ -131,7 +131,11 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         """
         Main update loop executed every simulation step.
         """
-    
+        
+        if self.index_control >= len(self.h_opt_interp):
+            self.index_control = len(self.h_opt_interp) - 1
+            
+            
         # Recompute MPC trajectory if needed
         if self.switch == 1 or len(self.h_opt_interp) == 0:
             self.update_control()
@@ -145,8 +149,8 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
             self.h = self.h_opt_interp[self.index_control]
             self.h_dot = self.h_dot_opt_interp[self.index_control]
             self.h_ddot = self.h_ddot_opt_interp[self.index_control]
-        self.index_control += 1
-
+        self.index_control=int(np.round(self.time/self.dt))
+        self.time=self.time+self.dt
         # Detect yoyo impact condition
         if self.theta < 0 and self.switch == 0:
             self.switch = 1
@@ -171,7 +175,6 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
 
         # Update yoyo joint displacement
         self.data.qpos[11] = -self.d
-
         # Compute control input
         self.ctrl_output = self.controller.compute_control(
             state=self.state, setpoint=setpoint
@@ -278,8 +281,8 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         """
         Update MPC initial conditions and solve the optimization problem.
         """
-        self.index_control = 0
-
+        self.index_control=0
+        self.time=0
         # Enforce symmetry in angular position
         self.control.x0_val[0] = abs(self.theta)
         self.control.x0_val[1] = self.theta_dot
