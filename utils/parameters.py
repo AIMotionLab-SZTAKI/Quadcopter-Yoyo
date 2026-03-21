@@ -59,4 +59,4 @@ params = {
 }
 z_dot=x0_val[3]+(r0+alpha*x0_val[0])*x_target[1]
 
-simulation_time=20
+simulation_time=4

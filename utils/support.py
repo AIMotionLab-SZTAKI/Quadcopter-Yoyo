@@ -311,7 +311,7 @@ def get_x_u_traj(ocp_solver: Union[AcadosOcpSolver, AcadosCasadiOcpSolver], N_ho
 # Construct vertical acceleration trajectory considering dead time
 def get_hddot_opt_from_simU_and_simP(simU, simP, N, dead_time, dt_old):
     h_ddot_opt = np.zeros(N)
-
+    print(simU.shape)
     for i in range(N):
         if dt_old * (i + 0.05) < dead_time:
             h_ddot_opt[i] = simP[i, 1]   # parameter-based acceleration
