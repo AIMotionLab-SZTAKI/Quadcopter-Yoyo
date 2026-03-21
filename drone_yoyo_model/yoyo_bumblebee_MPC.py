@@ -57,6 +57,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         self.dt = 0.001
         self.k = 0
         self.index_write = 0
+        self.index_control=0
         self.csvdata = []
         self.max_computing_time = parameters.max_computing_time
         self.switch = 0
@@ -130,7 +131,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         """
         Main update loop executed every simulation step.
         """
-
+    
         # Recompute MPC trajectory if needed
         if self.switch == 1 or len(self.h_opt_interp) == 0:
             self.update_control()
