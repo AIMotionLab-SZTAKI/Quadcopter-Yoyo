@@ -2,155 +2,193 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 
-from measurments_parameters import dt, h, r0, alpha
-def find_constant_region(z, window=152, tol=1.1e-6, min_height=1):
-    # Find the first region where the height is constant
+from utils.measurments_parameters import dt, h, r0, alpha
+
+
+# =========================
+# 🔹 BASIC UTILITIES
+# =========================
+
+def compute_derivative(signal):
+    """Central difference derivative."""
+    signal = np.asarray(signal)
+    d = np.zeros_like(signal)
+
+    d[1:-1] = (signal[2:] - signal[:-2]) / (2 * dt)
+    d[0] = (signal[1] - signal[0]) / dt
+    d[-1] = (signal[-1] - signal[-2]) / dt
+
+    return d
+
+
+# =========================
+# 🔹 REGION DETECTION
+# =========================
+
+def find_constant_region(z, window=150, tol=1e-6, min_height=1):
+    """Find first flat region (plateau)."""
     for i in range(window, len(z)):
-        
-        if np.abs(z[i]-z[i-window]) < tol and  z[i] > min_height:
+        if abs(z[i] - z[i - window]) < tol and z[i] > min_height:
             return i
     return 0
+
+
 def find_drop_region(z, window=5, tol=0.005):
-    # Find the first region where the height drops
-    constant_idx=find_constant_region(z)
-    
-    for i in range(constant_idx, len(z)-window):
-        if  np.abs(z[i]-z[i-window]) > tol:
-            return i-window
+    """Find where signal starts decreasing."""
+    start = find_constant_region(z)
+
+    for i in range(start, len(z) - window):
+        if abs(z[i] - z[i - window]) > tol:
+            return i - window
     return 0
-def get_collision_indices(z):
+
+
+def get_collision_indices(z, window=9, skip=10):
+    """Detect local minima (collisions)."""
     drop_idx = find_drop_region(z)
-    collisions_indexes = []
-    idx = drop_idx
-    window = 9 
-    while idx < len(z) - window:
-        # Check if all differences in the window are positive (local minimum)
-        diffs = [z[idx - i] - z[idx - i + 1] for i in range(window, 0, -1)] + [z[idx + i] - z[idx + i - 1] for i in range(1, window + 1)]
+
+    indices = []
+    i = drop_idx
+
+    while i < len(z) - window:
+        diffs = (
+            [z[i - k] - z[i - k + 1] for k in range(window, 0, -1)] +
+            [z[i + k] - z[i + k - 1] for k in range(1, window + 1)]
+        )
+
         if all(d > 0 for d in diffs):
-            collisions_indexes.append(idx)
-            idx += 10  # skip ahead to avoid close duplicates
+            indices.append(i)
+            i += skip
         else:
-            idx += 1
-    return collisions_indexes
-def get_concave_regions(z,level_diff_tol=0.1):
-    collisions_indices = get_collision_indices(z)
-    concave_regions=[]
-    for i in range(len(collisions_indices)-1):
-        if max(z[collisions_indices[i]:collisions_indices[i+1]])-min(z[collisions_indices[i]:collisions_indices[i+1]]) > level_diff_tol:
-            concave_regions.append(z[collisions_indices[i]:collisions_indices[i+1]])   
+            i += 1
 
-    return concave_regions
-def load_measuerment_and_get_concave_regions(data_dir):
-    files = sorted([f for f in os.listdir(data_dir) if f.endswith('.csv')])
-    all_concave_regions = []
-    for fname in files:
-        path = os.path.join(data_dir, fname)
-        z = np.loadtxt(path)
-        all_concave_regions.extend(get_concave_regions(z))
-    return all_concave_regions
+    return indices
 
-def get_L(z):
+
+def get_concave_regions(z, level_diff_tol=0.1):
+    """Extract valid motion segments between collisions."""
+    collisions = get_collision_indices(z)
+    regions = []
+
+    for i in range(len(collisions) - 1):
+        segment = z[collisions[i]:collisions[i + 1]]
+
+        if np.ptp(segment) > level_diff_tol:
+            regions.append(segment)
+
+    return regions
+
+
+# =========================
+# 🔹 GEOMETRY / TRANSFORMS
+# =========================
+
+def compute_L(z):
     drop_idx = find_drop_region(z)
-    return max(z[drop_idx:]) - np.mean(z[-200:])
-def get_h(z):
+    return np.max(z[drop_idx:]) - np.mean(z[-200:])
+
+
+def compute_h(z):
     drop_idx = find_drop_region(z)
-    return max(z[drop_idx:])
+    return np.max(z[drop_idx:])
 
 
+def compute_theta(z, L, h, r0, alpha):
+    return (-r0 + np.sqrt(r0**2 - 2 * alpha * (h - L - z))) / alpha
 
-def get_z_dots(z):
-    z = np.asarray(z)
-    z_dots = np.zeros_like(z)
 
-    # Central differences for interior points
-    z_dots[1:-1] = (z[2:] - z[:-2]) / (2 * dt)
-    # Forward difference for the first point
-    z_dots[0] = (z[1] - z[0]) / dt
-    # Backward difference for the last point
-    z_dots[-1] = (z[-1] - z[-2]) / dt
-    return z_dots
-def get_theta(z, L, h,r0, alpha):
-    return (-r0 + np.sqrt(r0**2 - 4 * ((h - L - z) * alpha / 2))) / (alpha / 2)
+def compute_theta_dot(z, L, h, r0, alpha):
+    theta = compute_theta(z, L, h, r0, alpha)
+    return compute_derivative(theta)
 
-def get_theta_dots(z, L, h,r0, alpha):
-    theta = get_theta(z, L, h, r0, alpha)
-    theta_dots = np.zeros_like(theta)
-    # Central differences for interior points
-    theta_dots[1:-1] = (theta[2:] - theta[:-2]) / (2 * dt)
-    # Forward difference for the first point
-    theta_dots[0] = (theta[1] - theta[0]) / dt
-    # Backward difference for the last point
-    theta_dots[-1] = (theta[-1] - theta[-2]) / dt
-    return theta_dots
-def get_z(data_dir):
-    files = sorted([f for f in os.listdir(data_dir) if f.endswith('.csv')])
-    z_values = []
-    for fname in files:
-        path = os.path.join(data_dir, fname)
-        z = np.loadtxt(path)
-        z_values.append(z)
-    return z_values
-def average_z_dots(z, window=25):
-    z_dots = get_z_dots(z)
+
+# =========================
+# 🔹 DATA LOADING
+# =========================
+
+def load_csv_series(data_dir):
+    files = sorted(f for f in os.listdir(data_dir) if f.endswith(".csv"))
+    return [np.loadtxt(os.path.join(data_dir, f)) for f in files]
+
+
+def load_concave_regions(data_dir):
+    z_list = load_csv_series(data_dir)
+
+    regions = []
+    for z in z_list:
+        regions.extend(get_concave_regions(z))
+
+    return regions
+
+
+# =========================
+# 🔹 SIGNAL PROCESSING
+# =========================
+
+def average_z_dot(z, window=25):
+    """Compute smoothed z_dot after drop."""
+    z_dot = compute_derivative(z)
+
     drop_idx = find_drop_region(z)
+    z_dot = z_dot[drop_idx:]
 
-    # Work only after drop
-    z_dots_cut = z_dots[drop_idx:]
+    collisions = get_collision_indices(z[drop_idx:])
 
-    collisions_indices = get_collision_indices(z[drop_idx:])
+    averages = []
 
-    z_dots_initial_average = []
-
-    for i in range(len(collisions_indices) - 1):
-        start = collisions_indices[i]
-        end = collisions_indices[i + 1]
+    for i in range(len(collisions) - 1):
+        start, end = collisions[i], collisions[i + 1]
 
         for j in range(start, end):
-            j_end = min(j + window, len(z_dots_cut))
-            segment = z_dots_cut[j:j_end]
+            segment = z_dot[j:min(j + window, len(z_dot))]
 
-            if len(segment) > 0:
-                z_dots_initial_average.append(np.mean(segment))
+            if len(segment):
+                averages.append(np.mean(segment))
 
-    return np.array(z_dots_initial_average)
-def plot_all_measurements(data_dir):
-    files = sorted([f for f in os.listdir(data_dir) if f.endswith('.csv')])
+    return np.array(averages)
 
+
+# =========================
+# 🔹 VISUALIZATION
+# =========================
+
+def plot_measurement(z):
     fig, ax = plt.subplots(figsize=(12, 5))
 
-    for fname in [files[5]]:
-        path = os.path.join(data_dir, fname)
-        z = np.loadtxt(path)
+    drop_idx = find_drop_region(z)
+    collisions = get_collision_indices(z)
 
-        L = get_L(z)
-        drop_idx = find_drop_region(z)
-        collisions = get_collision_indices(z)
+    z_dot = compute_derivative(z)
 
-        z_dots = get_z_dots(z)
-        
-        t = np.arange(len(z) - collisions[0])
-        
-        color = "red"
+    t = np.arange(len(z) - drop_idx)
 
-        # Plot z and z_dot
-        #ax.plot(t, z[drop_idx:], label=f"{fname} z", color="blue")
-        ax.plot(t, z_dots[collisions[0]:], '-', label=f"{fname} z_dot", color="orange")
+    # Plot derivative
+    ax.plot(t, z_dot[drop_idx:], label="z_dot", linestyle='-')
 
-        # Collision markers
-        for c in collisions:
-            if c >= drop_idx:
-                x = c - drop_idx
-                ax.axvline(x=x, color=color, linestyle='--', alpha=0.5)
-                ax.plot(x, z[c], 'o', color=color)
+    # Mark collisions
+    for c in collisions:
+        if c >= drop_idx:
+            x = c - drop_idx
+            ax.axvline(x=x, linestyle='--', alpha=0.5)
+            ax.plot(x, z[c], 'o')
 
-    z_dots_mean = average_z_dots(z)
-    ax.plot(z_dots_mean, label=f"{fname} z_dot", color="blue")
-    # Labels and titles
-    ax.set_ylabel("Z / Z dot")
+    # Smoothed signal
+    z_dot_avg = average_z_dot(z)
+    ax.plot(z_dot_avg, label="avg z_dot")
+
     ax.set_xlabel("Time (frames)")
+    ax.set_ylabel("z / z_dot")
     ax.set_title("Z dynamics")
-
     ax.legend()
 
     plt.tight_layout()
     plt.show()
+
+
+def plot_all_measurements(data_dir, file_index=5):
+    z_list = load_csv_series(data_dir)
+
+    if file_index >= len(z_list):
+        raise IndexError("File index out of range")
+
+    plot_measurement(z_list[file_index])
