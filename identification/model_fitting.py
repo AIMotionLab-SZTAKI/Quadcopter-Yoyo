@@ -7,7 +7,8 @@ from identification.preprocess_data import (
     compute_L,
     compute_h,
     get_collision_indices,
-    compute_derivative
+    compute_derivative,
+    find_drop_region
 )
 
 from utils.measurments_parameters import dt, r0, alpha, m, J,grav
@@ -51,21 +52,21 @@ def check_data_fitting(z, X, r0, alpha):
     h = compute_h(z)
     z_dot = compute_derivative(z)
 
-    z_pred, z_dot_pred = [], []
+    z_model, z_dot_model = [], []
 
-    for x in X:
-        z_pred.append(g(x, L, h, r0, alpha))
-        z_dot_pred.append(x[1] * radius(x[0], r0, alpha))
+    for iter,val in enumerate(X):
+        z_model.append(g(val, L, h, r0, alpha))
+        z_dot_model.append(val[1] * radius(val[0], r0, alpha))
 
-    z_pred = np.concatenate(z_pred)
-    z_dot_pred = np.concatenate(z_dot_pred)
+    z_model = np.concatenate(z_model)
+    z_dot_model = np.concatenate(z_dot_model)
 
-    end = len(z) - len(z_pred)
+    end = len(z) - len(z_model)
 
     plt.plot(z[:-end], label="Measured z")
-    plt.plot(z_pred, label="Identified z")
+    plt.plot(z_model, label="Identified z")
     plt.plot(z_dot[:-end], label="Measured z_dot")
-    plt.plot(z_dot_pred, label="Identified z_dot")
+    plt.plot(z_dot_model, label="Identified z_dot")
 
     plt.legend()
     plt.title("Data Fit")
@@ -90,6 +91,10 @@ def fit_parameters(z_list):
     total_error = 0
     X_all = []
 
+    Theta_neg = []
+    Theta_pos = []
+
+
     for z in z_list:
         L = compute_L(z)
         h = compute_h(z)
@@ -97,7 +102,7 @@ def fit_parameters(z_list):
         concave_regions = get_concave_regions(z)
         X_regions = []
 
-        for region in concave_regions:
+        for itr, region in enumerate(concave_regions):
             K = len(region)
 
             x = opti.variable(2, K)
@@ -109,7 +114,10 @@ def fit_parameters(z_list):
 
             for k in range(K - 1):
                 x_k = x[:, k]
-
+                if itr!=0 and k==0:
+                    Theta_pos.append(x[1,0])
+                if itr!=len(concave_regions)-1 and k==0:
+                    Theta_neg.append(x[1,-1])
                 # Measurement error
                 z_pred = g(x_k, L, h, r0_var, alpha_var)
                 total_error += (region[k] - z_pred)**2
@@ -154,11 +162,17 @@ def fit_parameters(z_list):
         raise
 
     X_all = [[sol.value(xi) for xi in Xr] for Xr in X_all]
+    Theta_neg=[sol.value(theta_neg) for theta_neg in Theta_neg]
+    Theta_pos=[sol.value(theta_pos) for theta_pos in Theta_pos]
+    
+
 
     return (
         sol.value(alpha_var),
         m_var,
         sol.value(J_var),
         r0_var,
-        X_all
+        X_all,
+        Theta_neg,
+        Theta_pos
     )

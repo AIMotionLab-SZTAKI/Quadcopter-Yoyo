@@ -65,7 +65,7 @@ def get_collision_indices(z, window=9, skip=10):
     return indices
 
 
-def get_concave_regions(z, level_diff_tol=0.1):
+def get_concave_regions(z, level_diff_tol=0.14):
     """Extract valid motion segments between collisions."""
     collisions = get_collision_indices(z)
     regions = []

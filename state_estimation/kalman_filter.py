@@ -22,7 +22,7 @@ class EKF:
         self.H_ca = self.create_H_function()
 
         # Állapot és kovariancia
-        self.x = np.array([0.0, 0.5])  
+        self.x = np.array([0.0, 100])  
         self.P = np.eye(2) * 0.1
 
         # Zajok (hangold a szenzorodhoz)
@@ -31,7 +31,9 @@ class EKF:
 
         self.I = np.eye(2)
 
-    def reset(self, theta0=0.0, theta_dot0=0.0):
+    def reset(self, theta0=0.0):
+        beta=-0.85
+        theta_dot0=self.x[1]*beta
         self.x = np.array([theta0, theta_dot0])
         self.P = np.eye(2) * 0.1
         
@@ -89,7 +91,7 @@ def plot_ekf_results(ekf, measurements):
     for region in regions:
         theta0 = compute_theta(region[0], ekf.L, ekf.h, ekf.r0, ekf.alpha)
         theta_dot0 = 150
-        ekf.reset(theta0=theta0, theta_dot0=theta_dot0)
+        ekf.reset(theta0=theta0)
         for z_meas in region:
             # Step predikció az EKF-ben
             x_est = ekf.step(z_meas)
