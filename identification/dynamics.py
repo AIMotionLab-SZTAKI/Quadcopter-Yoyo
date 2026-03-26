@@ -1,13 +1,13 @@
-from utils.measurments_parameters import grav,dt
+from measurments_parameters import grav,dt
 import casadi as ca
 import numpy as np
 import matplotlib.pyplot as plt
 def radius(theta, r0, alpha):
     return r0 + alpha * theta
-def beta(Theta_neg,Theta_pos):
-    betas=-1*np.array([Theta_pos]).flatten()/np.array([Theta_neg]).flatten()
-    plt.plot(betas)
-    plt.show()
+
+
+def beta_model (theta_dot, beta_m, beta_b):
+    return theta_dot * beta_m + beta_b
 
 def g(x, L, h, r0, alpha):
     theta = x[0]

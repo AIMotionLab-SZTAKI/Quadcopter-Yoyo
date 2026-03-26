@@ -38,8 +38,9 @@ def measure_z(mc, duration, z_ref, middle, z_min, z_max, R):
         valid_points = filter_points(points, middle, z_min, z_max, R)
 
         if valid_points:
+  
             prev = z_values[-1]
-            z_values.append(closest_to_previous(valid_points, prev))
+            z_values.append(closest_to_previous(valid_points,prev))
         else:
             print(f"No marker detected in the IOR, in: {time.time() - start}")
             z_values.append(z_values[-1])
@@ -59,13 +60,13 @@ def collect_data():
     optitrack_ip = "192.168.2.141"
     mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
 
-    time_duration = 100
-    z_ref = 0.425
+    time_duration = 80
+    z_ref = 0.5
 
-    middle = [-0.16, -1.98]
-    z_min = 0.1
+    middle = [-0.0, -1.9]
+    z_min = 0.5
     z_max = 1.5
-    R = 0.15
+    R = 0.1
 
     print("On Air")
 

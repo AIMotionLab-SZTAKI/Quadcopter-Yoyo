@@ -3,132 +3,158 @@ import numpy as np
 import matplotlib.pyplot as plt
 from identification.dynamics import *
 from identification.preprocess_data import (
-    get_concave_regions,
     compute_L,
     compute_h,
     get_collision_indices,
     compute_derivative,
-    find_drop_region
+    find_drop_region,
+    average_z_dot,
+    compute_theta_dot
 )
-
-from utils.measurments_parameters import dt, r0, alpha, m, J,grav
-
+from measurments_parameters import dt, r0, alpha, m, J, grav
 
 # =========================
 # 🔹 MODEL FUNCTIONS
 # =========================
-
 def compute_theta(z, L, h, r0, alpha):
+    """Compute theta from z using the model."""
     return (-r0 + np.sqrt(r0**2 - 2 * alpha * (h - L - z))) / alpha
 
 
-# =========================
-# 🔹 SIMULATION
-# =========================
 
-def simulate_region(x0, steps, L, h, r0, alpha, m, J):
-    x = np.array(x0)
-    X, Z = [], []
-
-    for _ in range(steps):
-        X.append(np.array(x).flatten())
-        Z.append(float(g(x, L, h, r0, alpha)))
-        x = rk4_step(x, r0, alpha, m, J)
-
-    return np.array(X), np.array(Z)
 
 
 # =========================
-# 🔹 VISUALIZATION
+# 🔹 UTILITY FUNCTION
 # =========================
+def get_final_index(z, level_diff_tol=0.3):
+    """Return the last index in z where the amplitude is above a threshold."""
+    collisions = get_collision_indices(z)
+    for i in reversed(range(len(collisions) - 1)):
+        segment = z[collisions[i]:collisions[i + 1]]
+        if np.ptp(segment) > level_diff_tol:
+            return collisions[i + 1] - 1
+    return collisions[0]  # fallback
 
-def check_data_fitting(z, X, r0, alpha):
-    plt.figure()
 
-    collision_idx = get_collision_indices(z)
-    z = z[collision_idx[0]:]
+# =========================
+# 🔹 DATA FIT CHECKER
+# =========================
+def check_data_fitting(z_i, alpha, m, J, r0, beta_m, beta_b):
+    """Simulate the model and plot it against measured z."""
+    
+    # Preprocess
+    drop_index = find_drop_region(z_i)
+    final_index = get_final_index(z_i)
+    
 
-    L = compute_L(z)
-    h = compute_h(z)
+    z = z_i[drop_index:final_index]
     z_dot = compute_derivative(z)
+    L = compute_L(z_i)
+    h = compute_h(z_i)
+    collision_indices = get_collision_indices(z)
 
+    # Initial conditions
+    theta_0 = compute_theta(z[0], L, h, r0, alpha)
+    z_dot_0 = z_dot[0]
+    theta_dot_0 = z_dot_0 / radius(compute_theta(z, L, h, r0, alpha), r0, alpha)[0]
+    x = np.array([theta_0, theta_dot_0])
+
+    # Simulation
     z_model, z_dot_model = [], []
+    for k in range(len(z)):
+        z_model.append(float(g(x, L, h, r0, alpha)))
+        z_dot_model.append(float(x[1] * radius(x[0], r0, alpha)))
+        
+        if k < len(z) - 1:
+            x_next = rk4_step(x, r0, alpha, m, J)
+            if k in collision_indices:
+                
+                beta = beta_model(x_next[1], beta_m, beta_b)
+                x_next[1] = -x_next[1] * beta
 
-    for iter,val in enumerate(X):
-        z_model.append(g(val, L, h, r0, alpha))
-        z_dot_model.append(val[1] * radius(val[0], r0, alpha))
+            x = np.array(x_next).flatten()
 
-    z_model = np.concatenate(z_model)
-    z_dot_model = np.concatenate(z_dot_model)
-
-    end = len(z) - len(z_model)
-
-    plt.plot(z[:-end], label="Measured z")
-    plt.plot(z_model, label="Identified z")
-    plt.plot(z_dot[:-end], label="Measured z_dot")
-    plt.plot(z_dot_model, label="Identified z_dot")
-
+    # Plot
+    plt.figure()
+    plt.plot(z, label="Measured z")
+    plt.plot(z_model, "--", label="Model z")
+    plt.plot(z_dot, label="Measured z_dot")
+    plt.plot(z_dot_model, "--", label="Model z_dot")
     plt.legend()
-    plt.title("Data Fit")
+    plt.title("Data Fit Validation")
     plt.xlabel("Sample index")
     plt.ylabel("z / z_dot")
+    plt.grid()
     plt.show()
 
 
 # =========================
 # 🔹 PARAMETER FITTING
 # =========================
-
-def fit_parameters(z_list):
+def fit_parameters(Z_list):
+    """Fit model parameters alpha, J, and beta to a list of measured signals."""
+    
     opti = ca.Opti()
 
     # Optimization variables
     alpha_var = opti.variable()
     J_var = opti.variable()
+    beta_m = opti.variable()
+    beta_b = opti.variable()
     r0_var = r0
     m_var = m
 
     total_error = 0
-    X_all = []
 
-    Theta_neg = []
-    Theta_pos = []
-
-
-    for z in z_list:
+    for z in Z_list:
+        # Preprocess
+        drop_index = find_drop_region(z)
+        final_index = get_final_index(z)
+        z_flat = z[drop_index:final_index-1]
         L = compute_L(z)
         h = compute_h(z)
+        collision_indices = get_collision_indices(z_flat)
 
-        concave_regions = get_concave_regions(z)
-        X_regions = []
+      
+        # Decision variable for states
+        x = opti.variable(2, len(z_flat))
+        beta = opti.variable(1, len(collision_indices))
+        z_dot_0 = compute_derivative(z_flat)
+        theta_dot_0 = z_dot_0[0] / radius(compute_theta(z_flat[0], L, h, r0_var, alpha_var), r0_var, alpha_var)[0]
 
-        for itr, region in enumerate(concave_regions):
-            K = len(region)
 
-            x = opti.variable(2, K)
+        
 
-            # Initial condition
-            theta0 = compute_theta(region[0], L, h, r0_var, alpha_var)
-            opti.subject_to(x[0, 0] == theta0)
-            opti.set_initial(x[1, 0], 0)
+        collision_counter=0
+        for k, z_k in enumerate(z_flat):
+            if k == 0:
+                theta_0 = compute_theta(z_k, L, h, r0_var, alpha_var)
+                opti.subject_to(x[0, k] == theta_0)
+                opti.subject_to(x[1, k] == theta_dot_0)
 
-            for k in range(K - 1):
-                x_k = x[:, k]
-                if itr!=0 and k==0:
-                    Theta_pos.append(x[1,0])
-                if itr!=len(concave_regions)-1 and k==0:
-                    Theta_neg.append(x[1,-1])
-                # Measurement error
-                z_pred = g(x_k, L, h, r0_var, alpha_var)
-                total_error += (region[k] - z_pred)**2
+            x_k = x[:, k]
+            
+          
 
-                # Dynamics constraint
+            z_pred = g(x_k, L, h, r0_var, alpha_var)
+            total_error += (z_k - z_pred) ** 2
+            if k < len(z_flat) - 1:
                 x_next = rk4_step(x_k, r0_var, alpha_var, m_var, J_var)
-                opti.subject_to(x[:, k+1] == x_next)
+                if k in collision_indices:
+                    # Use unique beta variable for this collision
+                    beta_k = beta[:,collision_counter]
 
-            X_regions.append(x)
+                    # Constrain it according to the linear model
+                    opti.subject_to(beta_k == beta_model(x_next[1], beta_m, beta_b))
+                    opti.subject_to(beta_k > 0.8)
+                    opti.subject_to(beta_k < 1)
 
-        X_all.append(X_regions)
+                    # Apply collision effect
+                    x_next = ca.vertcat(x_next[0], -x_next[1] * beta_k)
+
+                    collision_counter += 1
+                opti.subject_to(x[:, k + 1] == x_next)
 
     # Objective
     opti.minimize(total_error)
@@ -136,43 +162,32 @@ def fit_parameters(z_list):
     # Initial guesses
     opti.set_initial(alpha_var, alpha)
     opti.set_initial(J_var, J)
-    #opti.set_initial(r0_var, r0)
-    #opti.set_initial(m_var, m)
 
     # Constraints
-    opti.subject_to(alpha_var > 1e-6)
-
-    #opti.subject_to(1e-6 < m_var)
-    #opti.subject_to(m_var < 0.1)
-    
+    opti.subject_to(alpha_var > 1e-9)
     opti.subject_to(1e-6 < J_var)
-    opti.subject_to(J_var<0.01)
-    
-    #opti.subject_to(0 < r0_var )
-    #opti.subject_to(r0_var < 0.01)
+    opti.subject_to(J_var < 0.01)
+    opti.subject_to(beta_b > 0)
+    opti.subject_to(beta_b < 1)
+    opti.subject_to(beta_m < 0)
+    opti.subject_to(beta_m > -1)
 
+    # Solve
     opti.solver("ipopt", {}, {"print_level": 5})
-
     try:
         sol = opti.solve()
     except RuntimeError:
         print("Debugging...")
         print("alpha:", opti.debug.value(alpha_var))
         print("J:", opti.debug.value(J_var))
+        print("betas:", opti.debug.value(beta))
         raise
-
-    X_all = [[sol.value(xi) for xi in Xr] for Xr in X_all]
-    Theta_neg=[sol.value(theta_neg) for theta_neg in Theta_neg]
-    Theta_pos=[sol.value(theta_pos) for theta_pos in Theta_pos]
-    
-
-
+  
     return (
         sol.value(alpha_var),
         m_var,
         sol.value(J_var),
         r0_var,
-        X_all,
-        Theta_neg,
-        Theta_pos
+        sol.value(beta_m),
+        sol.value(beta_b)
     )
