@@ -19,7 +19,7 @@ from state_estimation.kalman_filter import EKF
 # =========================
 # 🔹 SYSTEM VALIDATION
 # =========================
-def system_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
+def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
     """
     Simulate the system using measured z_i and compare EKF and model predictions.
     
@@ -62,9 +62,8 @@ def system_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
         x_est = filter.step(z[k])
         
         # Decide whether to use EKF or open-loop RK4 (if impact)
-        if filter.toggle:
+        if np.abs(x[0]-x_est[0])>20:
             x = x_est
-        
         if k < len(z) - 1:
             x_next = rk4_step(x, r0, alpha, m, J)
         
@@ -78,14 +77,17 @@ def system_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
         # Update state
         x = np.array(x_next).flatten()
     
-    # Plot measured vs simulated
     plt.figure()
-    plt.plot(z_model, label="Model z")
     plt.plot(z, label="Measured z")
-    plt.plot(z_dot, label="Measured z_dot")
-    plt.plot(z_dot_model, "--", label="Model z_dot")
+    plt.plot(z_model, "--", label="Model z")
+    # Optional: velocities
+    # plt.plot(z_dot, label="Measured z_dot")
+    # plt.plot(z_dot_model, "--", label="Model z_dot")
     plt.legend()
-    plt.title("System Validation: Model vs Measured")
+    plt.title("Data Fit Validation")
+    plt.xlabel("Sample index")
+    plt.ylabel("z / z_dot")
+    plt.grid()
     plt.show()
     
     return np.array(z_model), np.array(z_dot_model)
@@ -94,7 +96,7 @@ def system_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
 # =========================
 # 🔹 DATA FIT CHECKER
 # =========================
-def check_data_fitting(z_i, alpha, m, J, r0, beta_m, beta_b):
+def open_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
     """
     Simulate the model in open-loop and compare to measured z_i.
     """
@@ -210,7 +212,7 @@ def fit_parameters(Z_list):
                 if k in collision_indices:
                     beta_k = beta[:, collision_counter]
                     opti.subject_to(beta_k == beta_model(x_next[1], beta_m, beta_b))
-                    opti.subject_to(beta_k > 0.8)
+                    opti.subject_to(beta_k > 0.85)
                     opti.subject_to(beta_k < 1)
                     x_next = ca.vertcat(x_next[0], -x_next[1] * beta_k)
                     collision_counter += 1

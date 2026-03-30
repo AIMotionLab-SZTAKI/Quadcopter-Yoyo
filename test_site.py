@@ -3,7 +3,7 @@ from trajectory_optimization.controller_Acados import Controller_Acados
 from trajectory_optimization.controller_CasAdi import Controller_CasAdi
 from identification.preprocess_data import load_csv_series,compute_h,compute_L
 from state_estimation.kalman_filter import EKF
-from identification.model_fitting import fit_parameters,check_data_fitting,system_validation
+from identification.model_fitting import fit_parameters,closed_loop_validation,open_loop_validation
 from identification.collect_data import collect_data
 
 # ------------------------------------------------------------------
@@ -34,7 +34,9 @@ z=load_csv_series(measurments)
 Z_list=[z[5]]
 alpha, m,J, r0, beta_m, beta_b = fit_parameters(Z_list)
     
-system_validation(z[3],alpha,m,J,r0,beta_m,beta_b)
+#open_loop_validation(z[4],alpha,m,J,r0,beta_m,beta_b)
+closed_loop_validation(z[0],alpha,m,J,r0,beta_m,beta_b)
+closed_loop_validation(z[4],alpha,m,J,r0,beta_m,beta_b)
 
 
 #collect_data()

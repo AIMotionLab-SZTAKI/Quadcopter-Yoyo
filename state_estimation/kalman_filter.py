@@ -41,7 +41,6 @@ class EKF:
         theta_dot = -self.x[1] * beta
         self.x[1] = theta_dot  # Only reset the velocity
         self.P *= 1.5           # Inflate covariance after impact
-
     def create_F_function(self):
         """Create system Jacobian F(x) using Casadi."""
         x_sym = ca.SX.sym('x', 2)
@@ -62,6 +61,9 @@ class EKF:
         F = np.array(self.F_ca(self.x))
         self.P = F @ self.P @ F.T + self.Q
 
+    def ready(self):
+        return 
+
     def update(self, z_meas):
         """EKF update step using measurement z_meas."""
         z_pred = float(g(self.x, self.L, self.h, self.r0, self.alpha))
@@ -69,7 +71,7 @@ class EKF:
         H = np.array(self.H_ca(self.x))
         S = H @ self.P @ H.T + self.R
         K = self.P @ H.T @ np.linalg.inv(S)  # Kalman gain
-
+        
         # Check for impact and apply reset logic
         if impact(self.h, z_pred, self.L) and self.toggle:
             self.reset()
