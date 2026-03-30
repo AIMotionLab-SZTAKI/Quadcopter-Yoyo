@@ -2,10 +2,10 @@ import numpy as np
 import casadi as ca
 # === Physical parameters ===
 L = 0.5            # Length of the pendulum or rope (meters)
-m = 0.090         # Mass (kg)
+m = 0.066         # Mass (kg)
 r0 = 0.005          # Initial radius or reference length (meters)
 J = 0.0000628         # Moment of inertia (kg*m^2)
-alpha = 0.0000165   # Linear stiffness or system parameter
+alpha = 0.0000165 
 g = 9.81            # Gravitational acceleration (m/s^2)
 beta = 0.88         # Damping coefficient
 # === MPC parameters ===
@@ -59,4 +59,18 @@ params = {
 }
 z_dot=x0_val[3]+(r0+alpha*x0_val[0])*x_target[1]
 
-simulation_time=25
+simulation_time=100
+
+optitrack_ip = "192.168.2.141"
+dt_optitrack=1/120
+grav=9.81
+measurments="mesurments/data/"
+
+
+# === PArameters for the measurment
+measurment_time = 10
+z_ref = 0.425
+middle = [-0.16, -1.98]
+z_min = 0.1
+z_max = 1.5
+R = 0.15

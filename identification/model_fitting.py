@@ -11,7 +11,8 @@ from identification.preprocess_data import (
     average_z_dot,
     get_final_index
 )
-from measurments_parameters import dt, r0, alpha, m, J
+from utils.parameters import dt_optitrack as dt
+from utils.parameters import r0,m,alpha,J
 from state_estimation.kalman_filter import EKF
 
 

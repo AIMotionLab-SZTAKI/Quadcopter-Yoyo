@@ -1,7 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import os
-from measurments_parameters import dt, h, r0, alpha
+from utils.parameters import dt_optitrack as dt
 
 # =========================
 # 🔹 BASIC SIGNAL UTILITIES

@@ -1,4 +1,5 @@
-from measurments_parameters import grav, dt
+from utils.parameters import dt_optitrack as dt
+from utils.parameters import grav
 import casadi as ca
 import numpy as np
 import matplotlib.pyplot as plt

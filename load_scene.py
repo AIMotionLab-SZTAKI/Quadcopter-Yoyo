@@ -29,12 +29,11 @@ import aiml_virtual                     # AIML virtual simulation framework
 xml_directory = aiml_virtual.xml_directory
 
 from aiml_virtual import scene, simulator
-from drone_yoyo_model import yoyo_bumblebee_MPC
-from drone_yoyo_model import yoyo_hand_MPC
+from trajectory_optimization.drone_yoyo_model import yoyo_bumblebee_MPC
 
-from controller import Controller
-from MPC_Casadi.controller_CasAdi import Controller_CasAdi
-from MPC_Acados.controller_Acados import Controller_Acados
+from trajectory_optimization.controller import Controller
+from trajectory_optimization.controller_CasAdi import Controller_CasAdi
+from trajectory_optimization.controller_Acados import Controller_Acados
 
 # ------------------------------------------------------------------
 # Main simulation entry point

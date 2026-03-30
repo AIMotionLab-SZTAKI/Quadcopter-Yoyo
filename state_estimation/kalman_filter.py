@@ -1,7 +1,7 @@
 import numpy as np
 from matplotlib import pyplot as plt
 import casadi as ca
-from measurments_parameters import *
+from utils.parameters import dt_optitrack as dt
 from identification.dynamics import *
 from identification.preprocess_data import (
     compute_L, compute_h, get_collision_indices,
