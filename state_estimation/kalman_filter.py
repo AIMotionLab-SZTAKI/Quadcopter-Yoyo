@@ -61,8 +61,7 @@ class EKF:
         F = np.array(self.F_ca(self.x))
         self.P = F @ self.P @ F.T + self.Q
 
-    def ready(self):
-        return 
+
 
     def update(self, z_meas):
         """EKF update step using measurement z_meas."""
@@ -92,6 +91,8 @@ class EKF:
     def plot_ekf_results(self, z):
         """Visualize EKF predictions vs measurements."""
         # Focus on the interesting drop region
+        self.L=compute_L(z)
+        self.h=compute_h(z)
         z = z[find_drop_region(z):get_final_index(z)]
 
         # Initialize state from first measurement

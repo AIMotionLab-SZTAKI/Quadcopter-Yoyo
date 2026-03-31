@@ -31,12 +31,19 @@ C_Ac = Controller_Acados(x0_val, N, params)
 z=load_csv_series(measurments) 
    
 
-Z_list=[z[5]]
+Z_list=[z[0]]
 alpha, m,J, r0, beta_m, beta_b = fit_parameters(Z_list)
-    
-#open_loop_validation(z[4],alpha,m,J,r0,beta_m,beta_b)
-closed_loop_validation(z[0],alpha,m,J,r0,beta_m,beta_b)
-closed_loop_validation(z[4],alpha,m,J,r0,beta_m,beta_b)
+print(alpha,J,beta_m,beta_b)
+z=load_csv_series("mesurments/data/")
+for i in range(len(z)):
+    closed_loop_validation(z[i],alpha,m,J,r0,beta_m,beta_b)
 
 
+
+#h=compute_h(z[5])
+#L=compute_L(z [5])
+
+#f=EKF(r0,alpha,m,J,L,h,dt_optitrack,beta_m,beta_b)
+#f.plot_ekf_results(z[0])
+#f.plot_ekf_results(z[4])
 #collect_data()

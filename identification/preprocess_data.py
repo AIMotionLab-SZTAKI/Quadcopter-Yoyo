@@ -66,7 +66,7 @@ def find_constant_region(z, window=150, tol=1e-6, min_height=0.95):
     return 0
 
 
-def find_drop_region(z, window=5, tol=0.0005):
+def find_drop_region(z, window=5, tol=0.001):
     """
     Detect the index where the signal starts dropping after a plateau.
     """
@@ -96,7 +96,7 @@ def get_collision_indices(z, window=9, skip=10):
     return indices
 
 
-def get_final_index(z, level_diff_tol=0.3):
+def get_final_index(z, level_diff_tol=0.2):
     """
     Return the last index in the signal where amplitude is significant,
     based on differences between collision segments.
@@ -125,6 +125,13 @@ def get_concave_regions(z, level_diff_tol=0.3):
 # =========================
 # 🔹 GEOMETRY / TRANSFORMS
 # =========================
+def compute_minimum_z(z):
+    drop_index=find_drop_region(z)
+    final_index=get_final_index(z)
+    z_flat=z[drop_index:final_index]
+    return np.min(z_flat)
+
+
 
 def compute_L(z):
     """
