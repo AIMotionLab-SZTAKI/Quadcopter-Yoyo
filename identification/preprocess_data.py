@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 from utils.parameters import dt_optitrack as dt
-
+import csv
 # =========================
 # 🔹 BASIC SIGNAL UTILITIES
 # =========================
@@ -51,7 +51,31 @@ def betas_based_on_measurements(z):
 
     return betas, z_dots_min
 
+def get_betas(data_dir):
+    betas = []
 
+    files = sorted(f for f in os.listdir(data_dir) if f.endswith(".csv"))
+
+    for file in files:
+        filepath = os.path.join(data_dir, file)
+
+        with open(filepath, "r") as f:
+            reader = csv.DictReader(f)
+
+            for row in reader:
+                betas.append(float(row["beta"]))
+
+    betas = np.array(betas)
+   
+
+    results = {
+        "beta_min": np.min(betas) if len(betas) > 0 else None,
+        "beta_max": np.max(betas) if len(betas) > 0 else None,
+        "beta_avg": np.mean(betas) if len(betas) > 0 else None
+       
+    }
+
+    return results, betas
 # =========================
 # 🔹 REGION DETECTION
 # =========================
@@ -96,7 +120,7 @@ def get_collision_indices(z, window=9, skip=10):
     return indices
 
 
-def get_final_index(z, level_diff_tol=0.2):
+def get_final_index(z, level_diff_tol=0.35):
     """
     Return the last index in the signal where amplitude is significant,
     based on differences between collision segments.

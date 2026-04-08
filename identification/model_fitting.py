@@ -43,12 +43,12 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
 
     filter.x = np.array([theta_0, theta_dot_0])
     x = np.array([theta_0, theta_dot_0])
-    x_est = x.copy()  # 🔥 FIX: ne legyen undefined
+    x_est = x.copy()  
 
     # === Storage ===
     z_model, z_dot_model = [], []
     err = []
-    sync_indices = []  # 🔥 ide gyűjtjük a szinkron pontokat
+    sync_indices = []  
 
     # Time axis
     t = np.arange(len(z)) * dt
@@ -61,11 +61,10 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
 
         # --- Error (state vagy measurement error is lehet) ---
         z_pred_model = g(x, L, h, r0, alpha)
-        z_pred_ekf = g(x_est, L, h, r0, alpha)
-        err.append(np.abs(z_pred_model - z_pred_ekf))
+        err.append(np.abs(z_pred_model - z[k]))
 
         # --- Synchronization decision ---
-        if np.abs(z_pred_model - z_pred_ekf) > 0.15 and x[0] < 10:
+        if np.abs(z_pred_model - z[k]) > 0.1 and x[0]<10:
             x = x_est
             sync_indices.append(k) 
             
@@ -89,7 +88,7 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
     plt.plot(t, z, label="Measured z")
     plt.plot(t, z_model, "--", label="Model z")
 
-    # 🔥 Synchronization markers
+    #  Synchronization markers
     plt.scatter(
         t[sync_indices],
         np.array(z_model)[sync_indices],
@@ -105,7 +104,7 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
 
     # === Plot: error ===
     plt.figure()
-    plt.plot(t, err, label="|z_model - z_EKF|")
+    plt.plot(t, err, label="|z_model - z|")
 
     plt.scatter(
         t[sync_indices],
@@ -114,7 +113,7 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
         label="Sync points"
     )
 
-    plt.title("Model vs EKF Error")
+    plt.title("Model vs Real Error")
     plt.xlabel("Time [s]")
     plt.ylabel("Error")
     plt.legend()
@@ -245,8 +244,8 @@ def fit_parameters(Z_list):
         opti.set_initial(x, np.array([theta_initial, theta_dot_initial]))
 
         # --- Collision parameters ---
-        beta = opti.variable(1, len(collision_indices))
-        opti.set_initial(beta, np.ones(len(collision_indices)) * 0.85)
+        beta = opti.variable(1, len(collision_indices)-1)
+        opti.set_initial(beta, np.ones(len(collision_indices)-1) * 0.9)
 
         # --- Initial derivatives ---
         z_dot_0 = average_z_dot(z_flat)
@@ -260,8 +259,7 @@ def fit_parameters(Z_list):
 
         collision_counter = 0
 
-        # Constraint: theta above minimum
-        opti.subject_to(x[0, :] > theta_min)
+        
 
         # === Time stepping ===
         for k, z_k in enumerate(z_flat):
@@ -285,6 +283,9 @@ def fit_parameters(Z_list):
 
                 # --- Collision handling ---
                 if k in collision_indices:
+                    # Constraint: theta above minimum
+                    opti.subject_to(x[0, k] > theta_min)
+                    
                     beta_k = beta[:, collision_counter]
 
                     opti.subject_to(
@@ -307,7 +308,7 @@ def fit_parameters(Z_list):
     opti.subject_to(1e-6 < J_var)
     opti.subject_to(J_var < 0.01)
 
-    opti.subject_to(beta_b>0)
+    opti.subject_to(beta_b > 0)
 
     # === Solver ===
     opti.solver("ipopt", {}, {"print_level": 5})
@@ -320,11 +321,6 @@ def fit_parameters(Z_list):
         print("J:", opti.debug.value(J_var))
         print("betas:", opti.debug.value(beta))
         raise
-
-    # === Plot ===
-    plt.plot(sol.value(x[0, :]))
-    plt.plot(sol.value(x[1, :]))
-    plt.show()
 
     return (
         sol.value(alpha_var),

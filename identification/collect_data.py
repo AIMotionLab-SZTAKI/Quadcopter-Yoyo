@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 import time
 import os
 import motioncapture
-
+from identification.preprocess_data import load_csv_series,betas_based_on_measurements
 def is_in_roi(point, middle, z_min, z_max, R):
     if not (z_min < point[2] < z_max):
         return False
@@ -56,6 +56,36 @@ def plot_and_save(z_values, duration):
     plt.show()
 
     np.savetxt("real.csv", z_values, delimiter=",")
+def save_betas(
+    data_path="mesurments/data/",
+    arch_path="mesurments/archived/1_m/",
+    filename="betas_thetadot.csv"
+):
+    import csv
+
+    rows = []
+
+    # --- DATA ---
+    z = load_csv_series(data_path)
+    for i in range(len(z)):
+        b, t = betas_based_on_measurements(z[i])
+        for bi, ti in zip(b, t):
+            rows.append([i, "data", ti, bi])
+
+    # --- ARCHIVED ---
+    z = load_csv_series(arch_path)
+    for i in range(len(z)):
+        b, t = betas_based_on_measurements(z[i])
+        for bi, ti in zip(b, t):
+            rows.append([i, "arch", ti, bi])
+
+    # --- SAVE ---
+    with open(filename, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["series_id", "type", "theta_dot", "beta"])
+        writer.writerows(rows)
+
+    print(f"Saved {len(rows)} rows to {filename}")
 def collect_data():
     optitrack_ip = "192.168.2.141"
     mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
