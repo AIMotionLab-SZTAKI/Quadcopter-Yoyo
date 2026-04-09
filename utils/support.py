@@ -64,7 +64,40 @@ def rk4_step(state, u, dt):
     # Assemble next state vector
     state_next = ca.vertcat(x_next, y_next, h_next, h_dot_next)
     return state_next, L_step
+def simulate_one(x0, U, dt_old, dt_new):
+    """
+    Simulate system using RK4 with old and new control sequences,
+    following the activation function logic from the OCP.
+    
+    Args:
+        x0: initial state (CasADi DM or np.array)
+        U: control sequence (N,)
+        dt_old: previous dt
+        dt_new: new dt from model
+        N: number of shooting nodes
+        max_computing_time: threshold for switching to new dt/control
 
+    Returns:
+        X: trajectory array (N+1, state_dim)
+    """
+    import numpy as np
+
+    if hasattr(x0, "full"):
+        x0 = np.array(x0.full()).flatten()
+    X = [x0.copy()]
+    x = x0.copy()
+    if dt_old>1:
+        dt=dt_new
+    else:
+        dt=dt_old
+    for node_index in range(N):
+        if node_index*dt>max_computing_time:
+            dt=dt_new
+        u = U[node_index]  # simU already incorporates the correct input sequence
+        # RK4 integration step
+        x, _ = rk4_step(x, float(u), dt)
+        X.append(np.array(x).flatten())
+    return np.array(X)
 
 # Yoyo vertical position as a function of angle and drone height
 yoyo_height = lambda theta, h: h - L + r0*theta + (alpha/2)*theta**2
@@ -186,6 +219,73 @@ def visualize_results_acados(x_opt, u_opt, N, cycle_times, Tf, dt_opt_cat):
     plt.show()
 
 
+def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, N_total, cycle_times, Tf, dt_opt_cat):
+    """
+    Visualize ACADOS model vs robust simulation trajectories and control inputs.
+    Plots yoyo height instead of drone height.
+    """
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    # --- Model time grid ---
+    tgrid_model = np.linspace(0, Tf, len(modelX_cat))
+
+    # --- Simulation time grid ---
+    tgrid_sim = np.linspace(0, Tf, len(simX_cat))
+
+    # Extract model states
+    theta_model     = modelX_cat[:, 0]
+    theta_dot_model = modelX_cat[:, 1]
+    h_model         = modelX_cat[:, 2]
+    h_dot_model     = modelX_cat[:, 3]
+
+    # Extract simulation states
+    theta_sim     = simX_cat[:, 0]
+    theta_dot_sim = simX_cat[:, 1]
+    h_sim         = simX_cat[:, 2]
+    h_dot_sim     = simX_cat[:, 3]
+
+    # --- Compute yoyo height ---
+    yoyo_model = h_model - L + r0*theta_model + (alpha/2)*theta_model**2
+    yoyo_sim   = h_sim - L + r0*theta_sim + (alpha/2)*theta_sim**2
+
+    fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
+    fig.suptitle("Robust MPC: Model vs Simulation", fontsize=16)
+
+    # --- MPC cycle boundaries ---
+    mpc_times = []
+    cumulative_time = 0.0
+    for dt in dt_opt_cat.flatten():
+        cumulative_time += dt * 100
+        mpc_times.append(cumulative_time)
+
+    # --- Angular dynamics ---
+    axs[0].plot(tgrid_model, theta_model, '--', label="Model angle")
+    axs[0].plot(tgrid_model, theta_dot_model, '--', label="Model angular velocity")
+    axs[0].plot(tgrid_sim, theta_sim, '-', label="Simulated angle")
+    axs[0].plot(tgrid_sim, theta_dot_sim, '-', label="Simulated angular velocity")
+    axs[0].set_title("Yoyo angular dynamics")
+    axs[0].legend()
+
+    # --- Yoyo height dynamics ---
+    axs[1].plot(tgrid_model, yoyo_model, '--', label="Model yoyo height")
+    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Simulated yoyo height")
+    axs[1].set_title("Yoyo height comparison")
+    axs[1].legend()
+
+    # --- Control input ---
+    axs[2].step(tgrid_sim[:len(simU_cat)], simU_cat, where="post", label="Control input")
+    axs[2].set_title("Control input")
+    axs[2].set_xlabel("Time [s]")
+    axs[2].legend()
+
+    # --- Draw MPC cycle boundaries ---
+    for ax in axs:
+        for t in mpc_times:
+            ax.axvline(t, color="red", linestyle="--", alpha=0.5)
+
+    plt.savefig("robust_acados_comparison.svg", format="svg")
+    plt.show()
 # Save optimized trajectories to CSV
 def save_data(w_opt):
     h_opt = w_opt[2::5]
@@ -283,11 +383,15 @@ def get_x_u_traj(ocp_solver: Union[AcadosOcpSolver, AcadosCasadiOcpSolver], N_ho
 
 
 # Construct vertical acceleration trajectory considering dead time
-def get_hddot_opt_from_simU_and_simP(simU, simP, N, dead_time, dt_old):
+def get_hddot_opt_from_simU_and_simP(simU, simP, N, dt_old,dt_new):
     h_ddot_opt = np.zeros(N)
+    if dt_old>1:
+        dt=dt_new
+    else:
+        dt=dt_old
     for i in range(N):
-        if dt_old * (i + 0.05) < dead_time:
-            h_ddot_opt[i] = simP[i, 1]   # parameter-based acceleration
+        if dt *i < max_computing_time and dt !=dt_new:
+            h_ddot_opt[i] = simP[i, 1]   
         else:
             h_ddot_opt[i] = simU[i,0]      # control-based acceleration
 
