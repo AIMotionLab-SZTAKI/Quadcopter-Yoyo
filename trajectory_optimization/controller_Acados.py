@@ -6,7 +6,7 @@ from utils.support import (
     visualize_results_acados,
     interpolation,
     get_hddot_opt_from_simU_and_simP,
-    simulate_one,
+    robust_simulate_one,
     robust_visualize_results_acados
 )
 import numpy as np
@@ -347,7 +347,7 @@ class Controller_Acados(Controller):
                 solverU, solverP, self.N, self.dt_old_param, dt_opt
             )
             # --- Simulate system using RK4 ---
-            simX = simulate_one(
+            simX = robust_simulate_one(
                 x0_sim,
                 simU_opt,          # control sequence
                 self.dt_old_param, # previous dt

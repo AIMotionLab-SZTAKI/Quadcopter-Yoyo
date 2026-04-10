@@ -51,31 +51,6 @@ def betas_based_on_measurements(z):
 
     return betas, z_dots_min
 
-def get_betas(data_dir):
-    betas = []
-
-    files = sorted(f for f in os.listdir(data_dir) if f.endswith(".csv"))
-
-    for file in files:
-        filepath = os.path.join(data_dir, file)
-
-        with open(filepath, "r") as f:
-            reader = csv.DictReader(f)
-
-            for row in reader:
-                betas.append(float(row["beta"]))
-
-    betas = np.array(betas)
-   
-
-    results = {
-        "beta_min": np.min(betas) if len(betas) > 0 else None,
-        "beta_max": np.max(betas) if len(betas) > 0 else None,
-        "beta_avg": np.mean(betas) if len(betas) > 0 else None
-       
-    }
-
-    return results, betas
 # =========================
 # 🔹 REGION DETECTION
 # =========================

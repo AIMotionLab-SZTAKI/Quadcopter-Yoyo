@@ -64,40 +64,71 @@ def rk4_step(state, u, dt):
     # Assemble next state vector
     state_next = ca.vertcat(x_next, y_next, h_next, h_dot_next)
     return state_next, L_step
-def simulate_one(x0, U, dt_old, dt_new):
-    """
-    Simulate system using RK4 with old and new control sequences,
-    following the activation function logic from the OCP.
-    
-    Args:
-        x0: initial state (CasADi DM or np.array)
-        U: control sequence (N,)
-        dt_old: previous dt
-        dt_new: new dt from model
-        N: number of shooting nodes
-        max_computing_time: threshold for switching to new dt/control
+def robust_simulate_one(x0, U, dt_old, dt_new):
 
-    Returns:
-        X: trajectory array (N+1, state_dim)
-    """
     import numpy as np
 
     if hasattr(x0, "full"):
         x0 = np.array(x0.full()).flatten()
+
     X = [x0.copy()]
+    X_meas = []
+
     x = x0.copy()
-    if dt_old>1:
-        dt=dt_new
+
+    if dt_old > 1:
+        dt = dt_new
     else:
-        dt=dt_old
+        dt = dt_old
+
     for node_index in range(N):
-        if node_index*dt>max_computing_time:
-            dt=dt_new
-        u = U[node_index]  # simU already incorporates the correct input sequence
-        # RK4 integration step
+
+        if node_index * dt > max_computing_time:
+            dt = dt_new
+
+        u = U[node_index]
+
+        # --- tiszta dinamika ---
         x, _ = rk4_step(x, float(u), dt)
-        X.append(np.array(x).flatten())
-    return np.array(X)
+        x = np.array(x).flatten()
+
+        # =========================
+        # PROCESS NOISE
+        # =========================
+        process_noise = np.random.normal(process_mean, process_std, size=x.shape)
+        x = x + process_noise
+
+        # =========================
+        # 🔥 ÁLLAPOTFÜGGŐ MÉRÉSI ZAJ
+        # =========================
+
+        theta_dot = x[1]
+        h_dot = x[3]
+        tau = 2 * N
+        # ---- theta_dot zaj ----
+        theta_dot_std = meas_theta_dot_std_best + \
+            (meas_theta_dot_std_worst - meas_theta_dot_std_best) * np.exp(-node_index/tau)
+
+        # ---- h_dot zaj ----
+        h_dot_std = meas_h_dot_std_best + \
+            (meas_h_dot_std_worst - meas_h_dot_std_best) * np.exp(-abs(h_dot))
+
+        # =========================
+        # MÉRÉSI ZAJ
+        # =========================
+        meas_noise = np.array([
+            np.random.normal(meas_theta_std_mean, meas_theta_std),     # theta
+            np.random.normal(meas_theta_dot_mean, theta_dot_std),      # theta_dot 
+            np.random.normal(meas_h_mean, meas_h_std),                 # h
+            np.random.normal(meas_h_dot_mean, h_dot_std)               # h_dot 
+        ])
+
+        x_measured = x + meas_noise
+
+        X.append(x.copy())
+        X_meas.append(x_measured.copy())
+
+    return np.array(X_meas)
 
 # Yoyo vertical position as a function of angle and drone height
 yoyo_height = lambda theta, h: h - L + r0*theta + (alpha/2)*theta**2
