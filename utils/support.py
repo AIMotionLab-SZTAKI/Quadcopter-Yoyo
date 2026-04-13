@@ -17,10 +17,9 @@ def rk4_step(state, u, dt):
 
     # Radius as a function of angle
     r = lambda xx: r0 + alpha * xx
-
+    
     # Moment of inertia as a function of angle
     I = lambda xx: J + m * r(xx)**2
-
     # Angular acceleration dynamics
     dy_dt = lambda xx, yy: -m * r(xx) * (g + u) / I(xx)
 
@@ -235,6 +234,9 @@ def visualize_results_acados(x_opt, u_opt, N, cycle_times, Tf, dt_opt_cat):
     axs[1].set_title("Yoyo height and drone height")
     axs[1].legend()
 
+
+    
+
     # Control input
     axs[2].step(tgrid[:-cycle_times], u_opt, where="post", label="Control input")
     axs[2].set_title("Control input")
@@ -277,10 +279,10 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, N_total, cyc
     h_dot_sim     = simX_cat[:, 3]
 
     # --- Compute yoyo height ---
-    yoyo_model = h_model - L + r0*theta_model + (alpha/2)*theta_model**2
-    yoyo_sim   = h_sim - L + r0*theta_sim + (alpha/2)*theta_sim**2
+    yoyo_model = yoyo_height(theta_model,h_model)
+    yoyo_sim   =yoyo_height(theta_sim,h_sim)
 
-    fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
+    fig, axs = plt.subplots(4, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
     fig.suptitle("Robust MPC: Model vs Simulation", fontsize=16)
 
     # --- MPC cycle boundaries ---
@@ -304,11 +306,17 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, N_total, cyc
     axs[1].set_title("Yoyo height comparison")
     axs[1].legend()
 
-    # --- Control input ---
-    axs[2].step(tgrid_sim[:len(simU_cat)], simU_cat, where="post", label="Control input")
-    axs[2].set_title("Control input")
-    axs[2].set_xlabel("Time [s]")
+
+    axs[2].plot(tgrid_model, h_model, '--', label="Model drone height")
+    axs[2].plot(tgrid_sim, h_sim, '-', label="Simulated drone height")
+    axs[2].set_title("drone height comparison")
     axs[2].legend()
+
+    # --- Control input ---
+    axs[3].step(tgrid_sim[:len(simU_cat)], simU_cat, where="post", label="Control input")
+    axs[3].set_title("Control input")
+    axs[3].set_xlabel("Time [s]")
+    axs[3].legend()
 
     # --- Draw MPC cycle boundaries ---
     for ax in axs:

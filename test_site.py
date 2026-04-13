@@ -1,7 +1,7 @@
 from utils.parameters import *
 from trajectory_optimization.controller_Acados import Controller_Acados
 from trajectory_optimization.controller_CasAdi import Controller_CasAdi
-from identification.preprocess_data import load_csv_series,compute_h,compute_L,get_betas
+from identification.preprocess_data import load_csv_series,compute_h,compute_L
 from state_estimation.kalman_filter import EKF
 from identification.model_fitting import fit_parameters,closed_loop_validation
 from identification.collect_data import collect_data,save_betas
@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 # Each cycle solves one optimal control problem and updates the system state
 #C_Cas.control_loop(5)
 
-stats, B= get_betas("/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas")
+
 
 # Run the CasADi-based controller (optional, currently disabled)
 
@@ -32,4 +32,6 @@ stats, B= get_betas("/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurment
 #print(alpha,m,J,r0,beta_m,beta_b)
 C_Ac = Controller_Acados(x0_val, N, params)
 #C_Ac.control_loop(10)
-C_Ac.robust_control_loop(100,stats["beta_min"],stats["beta_max"],stats["beta_avg"],)
+
+
+C_Ac.robust_control_loop(8,stats['beta_avg'],stats['beta_std'])

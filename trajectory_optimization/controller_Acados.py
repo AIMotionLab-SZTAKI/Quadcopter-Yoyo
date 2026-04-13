@@ -67,7 +67,7 @@ class Controller_Acados(Controller):
         # --- Activation function for switching dynamics ---
         # Switches between fixed previous control and optimized control
         activation = 0.5 * (
-            1 + ca.tanh(((node_index + 0.05) * dt_old - max_computing_time) / 0.0005)
+            1 + ca.tanh(((node_index + 0.05) * dt_old - max_computing_time) / 0.0001)
         )
 
         # --- Explicit dynamics ---
@@ -118,7 +118,7 @@ class Controller_Acados(Controller):
         ocp.solver_options.tf = N
 
         # --- Cost matrices ---
-        Q_mat = 100 * np.diag([10, 10, 0, 100, 0])   # Terminal state cost
+        Q_mat = 100 * np.diag([10, 100, 10, 100, 0])   # Terminal state cost
         R_mat = np.diag([1])                       # Control effort cost
 
         # --- Running cost (linear least squares) ---
@@ -154,18 +154,18 @@ class Controller_Acados(Controller):
         ocp.constraints.ubx = np.array([theta_max, h_max, dt_max])
 
         # --- Terminal constraints ---
-        ocp.constraints.idxbx_e = np.array([2])
-        ocp.constraints.lbx_e = np.array([x_target[2]-h_tolarance])
-        ocp.constraints.ubx_e = np.array([x_target[2]+h_tolarance])
+        #ocp.constraints.idxbx_e = np.array([2])
+        #ocp.constraints.lbx_e = np.array([x_target[2]-h_tolarance])
+        #ocp.constraints.ubx_e = np.array([x_target[2]+h_tolarance])
 
         # --- Solver settings ---
         ocp.solver_options.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
         ocp.solver_options.hessian_approx = 'GAUSS_NEWTON'
         ocp.solver_options.integrator_type = 'ERK'
         ocp.solver_options.nlp_solver_type = 'SQP'
-        ocp.solver_options.nlp_solver_max_iter = 5000
+        ocp.solver_options.nlp_solver_max_iter = 50000
         ocp.solver_options.nlp_solver_tol_stat = 1e-6
-        ocp.solver_options.qp_solver_iter_max = 1000
+        ocp.solver_options.qp_solver_iter_max = 2000
 
         return ocp
 
@@ -294,7 +294,7 @@ class Controller_Acados(Controller):
             Tf_total,
             dt_opt_cat
         )
-    def robust_control_loop(self, cycle_times, beta_min, beta_max, beta_avg):
+    def robust_control_loop(self, cycle_times, beta_avg,beta_std):
         """
         Execute a robust ACADOS MPC loop, simulating with RK4
         and constructing vertical acceleration trajectories consistent with OCP.
@@ -318,7 +318,7 @@ class Controller_Acados(Controller):
 
         # --- MPC loop ---
         for _ in range(cycle_times):
-            beta_real = np.random.uniform(beta_min,beta_max)
+            beta_real = np.random.normal(beta_avg,beta_std)
             # --- Set initial state in OCP ---
             self.ocp_solver.set(0, "lbx", self.x0_val[:4])
             self.ocp_solver.set(0, "ubx", self.x0_val[:4])

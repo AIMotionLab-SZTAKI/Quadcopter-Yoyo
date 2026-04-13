@@ -9,7 +9,7 @@ class Controller:
         # --- Initialization ---
         self.x0_val = x0_val      # Initial state vector
         self.N = N                # Prediction horizon
-        
+        self.params=params
         # --- Parameters (loaded from dictionary) ---
         self.dt_min = params["dt_min"]
         self.dt_max = params["dt_max"]
@@ -19,7 +19,6 @@ class Controller:
         self.h_max = params["h_max"]
         self.x_target = params["x_target"]
         self.beta = params["beta"]
-
         self.u_opt=[]
         self.x_opt=[]
    
