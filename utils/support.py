@@ -63,6 +63,8 @@ def rk4_step(state, u, dt):
     # Assemble next state vector
     state_next = ca.vertcat(x_next, y_next, h_next, h_dot_next)
     return state_next, L_step
+
+
 def robust_simulate_one(x0, U, dt_old, dt_new):
 
     import numpy as np
@@ -112,20 +114,22 @@ def robust_simulate_one(x0, U, dt_old, dt_new):
         h_dot_std = meas_h_dot_std_best + \
             (meas_h_dot_std_worst - meas_h_dot_std_best) * np.exp(-abs(h_dot))
 
-        # =========================
-        # MÉRÉSI ZAJ
-        # =========================
-        meas_noise = np.array([
-            np.random.normal(meas_theta_std_mean, meas_theta_std),     # theta
-            np.random.normal(meas_theta_dot_mean, theta_dot_std),      # theta_dot 
-            np.random.normal(meas_h_mean, meas_h_std),                 # h
-            np.random.normal(meas_h_dot_mean, h_dot_std)               # h_dot 
-        ])
 
-        x_measured = x + meas_noise
 
         X.append(x.copy())
-        X_meas.append(x_measured.copy())
+        
+    # =========================
+    # MÉRÉSI ZAJ
+    # =========================
+    meas_noise = np.array([
+            np.random.normal(meas_theta_std_mean, meas_theta_std,N+1),     # theta
+            np.random.normal(meas_theta_dot_mean, theta_dot_std,N+1),      # theta_dot 
+            np.random.normal(meas_h_mean, meas_h_std,N+1),                 # h
+            np.random.normal(meas_h_dot_mean, h_dot_std,N+1)               # h_dot 
+    ])
+
+    X_meas = X + meas_noise.T
+      
 
     return np.array(X_meas)
 
@@ -203,10 +207,46 @@ def visualize_results_casadi(w_opt, N, cyclenumber, Tf, dt_opt_cat, u_opt):
     plt.show()
 
 
-# Visualization of ACADOS results
-def visualize_results_acados(x_opt, u_opt, N, cycle_times, Tf, dt_opt_cat):
-    tgrid = np.linspace(0, Tf, len(x_opt))
 
+
+def build_time_grid(n_points, dt_opt_cat):
+
+    dt_opt_cat = np.array(dt_opt_cat).flatten()
+
+    t = [0.0]
+    t_ends = []
+
+    current_time = 0.0
+
+    N = 101
+    i_cycle = 0
+
+    while len(t) < n_points:
+
+        dt_new = dt_opt_cat[i_cycle]
+        dt_old = dt_opt_cat[max(i_cycle - 1, 0)]
+
+        for j in range(N):
+
+            if (j * dt_old) < max_computing_time:
+                dt_used = dt_old
+            else:
+                dt_used = dt_new
+
+            current_time += dt_used
+            t.append(current_time)
+
+        t_ends.append(current_time)
+
+        i_cycle += 1
+        if i_cycle >= len(dt_opt_cat):
+            i_cycle = len(dt_opt_cat) - 1
+
+    return np.array(t_ends), np.array(t[:n_points])
+
+# Visualization of ACADOS results
+def visualize_results_acados(x_opt, u_opt, N, cycle_times, dt_opt_cat):
+    t_ends,tgrid = build_time_grid(len(x_opt), dt_opt_cat)
     theta_opt     = x_opt[:, 0]
     theta_dot_opt = x_opt[:, 1]
     h_opt         = x_opt[:, 2]
@@ -215,12 +255,7 @@ def visualize_results_acados(x_opt, u_opt, N, cycle_times, Tf, dt_opt_cat):
     fig, axs = plt.subplots(3, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
     fig.suptitle("Optimized Trajectories", fontsize=16)
 
-    # MPC cycle boundaries
-    mpc_times = []
-    cumulative_time = 0.0
-    for dt in dt_opt_cat.flatten():
-        cumulative_time += 100 * dt
-        mpc_times.append(cumulative_time)
+
 
     # Angular dynamics
     axs[0].plot(tgrid, theta_opt, '--', label="Angle")
@@ -245,27 +280,22 @@ def visualize_results_acados(x_opt, u_opt, N, cycle_times, Tf, dt_opt_cat):
 
     # Draw MPC cycle boundaries
     for ax in axs:
-        for t in mpc_times:
+        for t in t_ends:
             ax.axvline(t, color="red", linestyle="--", alpha=0.5)
 
     plt.savefig("acados_optimized_trajectories.svg", format="svg")
     plt.show()
 
 
-def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, N_total, cycle_times, Tf, dt_opt_cat):
+def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     """
     Visualize ACADOS model vs robust simulation trajectories and control inputs.
     Plots yoyo height instead of drone height.
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
 
     # --- Model time grid ---
-    tgrid_model = np.linspace(0, Tf, len(modelX_cat))
-
-    # --- Simulation time grid ---
-    tgrid_sim = np.linspace(0, Tf, len(simX_cat))
-
+    t_ends_model,tgrid_model = build_time_grid(len(modelX_cat), dt_opt_cat)
+    t_ends_sim,tgrid_sim = build_time_grid(len(simX_cat), dt_opt_cat)
     # Extract model states
     theta_model     = modelX_cat[:, 0]
     theta_dot_model = modelX_cat[:, 1]
@@ -282,15 +312,10 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, N_total, cyc
     yoyo_model = yoyo_height(theta_model,h_model)
     yoyo_sim   =yoyo_height(theta_sim,h_sim)
 
-    fig, axs = plt.subplots(4, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
+    fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
     fig.suptitle("Robust MPC: Model vs Simulation", fontsize=16)
 
-    # --- MPC cycle boundaries ---
-    mpc_times = []
-    cumulative_time = 0.0
-    for dt in dt_opt_cat.flatten():
-        cumulative_time += dt * 100
-        mpc_times.append(cumulative_time)
+  
 
     # --- Angular dynamics ---
     axs[0].plot(tgrid_model, theta_model, '--', label="Model angle")
@@ -306,21 +331,23 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, N_total, cyc
     axs[1].set_title("Yoyo height comparison")
     axs[1].legend()
 
-
+    ''''
     axs[2].plot(tgrid_model, h_model, '--', label="Model drone height")
     axs[2].plot(tgrid_sim, h_sim, '-', label="Simulated drone height")
+    axs[2].plot(tgrid_model, h_dot_model, '--', label="Model drone height")
+    axs[2].plot(tgrid_sim, h_dot_sim, '-', label="Simulated drone height")
     axs[2].set_title("drone height comparison")
     axs[2].legend()
-
+    '''
     # --- Control input ---
-    axs[3].step(tgrid_sim[:len(simU_cat)], simU_cat, where="post", label="Control input")
-    axs[3].set_title("Control input")
-    axs[3].set_xlabel("Time [s]")
-    axs[3].legend()
+    axs[2].step(tgrid_sim[:len(simU_cat)], simU_cat, where="post", label="Control input")
+    axs[2].set_title("Control input")
+    axs[2].set_xlabel("Time [s]")
+    axs[2].legend()
 
     # --- Draw MPC cycle boundaries ---
     for ax in axs:
-        for t in mpc_times:
+        for t in t_ends_model:
             ax.axvline(t, color="red", linestyle="--", alpha=0.5)
 
     plt.savefig("robust_acados_comparison.svg", format="svg")
@@ -340,7 +367,7 @@ def save_data(w_opt):
         writer.writerows(csvdata)
 
 
-def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, N, dt_target=0.001, max_computing_time=0.1):
+def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, dt_target=0.001):
     """
     Interpolate MPC trajectories using CubicSpline to a fixed simulation timestep (dt_target).
     Handles old dt_old segment separately for limited computation time.
@@ -349,14 +376,12 @@ def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, N, dt_target=0.0
         h_opt, h_dot_opt, h_ddot_opt: arrays from OCP
         dt_opt: new optimal timestep
         dt_old: previous timestep
-        N: total number of points
         dt_target: desired simulation timestep
         max_computing_time: threshold to switch from old dt to new dt
 
     Returns:
         [h_i, h_dot_i, h_ddot_i]: interpolated trajectories
     """
-
     # --- First iteration: very large dt_old, use dt_opt for entire traj ---
     if dt_old > 100:
         T = len(h_opt) * dt_opt

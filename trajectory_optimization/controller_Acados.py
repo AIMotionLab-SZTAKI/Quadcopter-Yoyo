@@ -118,7 +118,7 @@ class Controller_Acados(Controller):
         ocp.solver_options.tf = N
 
         # --- Cost matrices ---
-        Q_mat = 100 * np.diag([10, 100, 10, 100, 0])   # Terminal state cost
+        Q_mat = 100 * np.diag([1, 0.01, 10, 1, 0])   # Terminal state cost
         R_mat = np.diag([1])                       # Control effort cost
 
         # --- Running cost (linear least squares) ---
@@ -150,7 +150,7 @@ class Controller_Acados(Controller):
             [0, 0, 1, 0, 0],  # h
             [0, 0, 0, 0, 1],  # dt
         ])
-        ocp.constraints.lbx = np.array([-20, h_min, dt_min])
+        ocp.constraints.lbx = np.array([-100, h_min, dt_min])
         ocp.constraints.ubx = np.array([theta_max, h_max, dt_max])
 
         # --- Terminal constraints ---
@@ -171,48 +171,69 @@ class Controller_Acados(Controller):
 
     def solve(self):
         """
-        Solve the ACADOS OCP and return interpolated optimal trajectories.
+        Single MPC step (CONTROL-LOOP compatible version).
+        Behaves exactly like one iteration of control_loop().
         """
-        # Set initial state
-        self.ocp_solver.set(0, "lbx", self.x0_val[0:4])
-        self.ocp_solver.set(0, "ubx", self.x0_val[0:4])
-        
-        # Set parameters for each node
-        for i in range(self.N):
-            self.ocp_solver.set(i, "p", np.array([i, self.u_old_param[i], self.dt_old_param]))
-            self.ocp_solver.set(i, "x", self.x_init[i])
-        for i in range(self.N-1):
-            self.ocp_solver.set(i, "u", self.u_init[i])
 
+        # --- Set initial state ---
+        self.ocp_solver.set(0, "lbx", self.x0_val[:4])
+        self.ocp_solver.set(0, "ubx", self.x0_val[:4])
+
+        # --- Set parameters for each node ---
+        for node_idx in range(self.N):
+            self.ocp_solver.set(
+                node_idx,
+                "p",
+                np.array([
+                    node_idx,
+                    self.u_old_param[node_idx],
+                    self.dt_old_param
+                ])
+            )
+
+
+
+        # --- Solve ---
         status = self.ocp_solver.solve()
-        t_total = self.ocp_solver.get_stats('time_tot')
-        print(f"Total solution time: {t_total * 1000:.3f} ms")
 
         if status != 0:
-            raise Exception(f'ACADOS returned status {status}.')
+            raise Exception(f"ACADOS returned status {status}.")
 
-        # Extract trajectories
+        t_total = self.ocp_solver.get_stats("time_tot")
+        print(f"Total solution time: {t_total * 1000:.3f} ms")
+
+        # --- Extract trajectories ---
         simX, simU, simP = get_x_u_traj(self.ocp_solver, self.N)
-        self.x_init=simX
-        self.u_init=simU
+
+        # --- reconstruct consistent control (same as control_loop) ---
+        simU_opt = get_hddot_opt_from_simU_and_simP(
+            simU,
+            simP,
+            self.N,
+            self.dt_old_param,
+            simX[0, -1]
+        )
+
+        dt_opt = simX[0, -1]
+
+
+
+        self.x_init = simX
+        self.u_init = simU
+
         h_opt = simX[:, 2]
         h_dot_opt = simX[:, 3]
 
-        simU = get_hddot_opt_from_simU_and_simP(
-            simU, simP, N, max_computing_time, self.dt_old_param
-        )
-        
-
-        dt_opt = simX[0, -1]
-        self.dt_old_param = dt_opt
-        self.u_old_param = np.squeeze(simU)
-        self.x0_val[-1] = dt_opt
-
-        # Interpolate trajectories
         h_i, h_dot_i, h_ddot_i = interpolation(
-            h_opt, h_dot_opt, simU, dt_opt, self.dt_old_param, self.N
+            h_opt,
+            h_dot_opt,
+            simU_opt,
+            dt_opt,
+            self.dt_old_param,
         )
 
+        self.dt_old_param = dt_opt
+        self.u_old_param = np.squeeze(simU_opt)
         return [h_i, h_dot_i, h_ddot_i]
 
     def control_loop(self, cycle_times):
@@ -230,7 +251,6 @@ class Controller_Acados(Controller):
 
         # Loop over MPC cycles
         for _ in range(cycle_times):
-            print(self.x0_val[:4])
             # --- Set initial state in OCP ---
             self.ocp_solver.set(0, "lbx", self.x0_val[:4])
             self.ocp_solver.set(0, "ubx", self.x0_val[:4])
@@ -284,17 +304,15 @@ class Controller_Acados(Controller):
         simX_cat = np.vstack(simX_all)
         simU_cat = np.hstack(simU_all)
         dt_opt_cat = np.vstack(dt_opt_all)
-
         # --- Visualize results ---
         visualize_results_acados(
             simX_cat,
             simU_cat,
             self.N * cycle_times,
             cycle_times,
-            Tf_total,
             dt_opt_cat
         )
-    def robust_control_loop(self, cycle_times, beta_avg,beta_std):
+    def robust_control_loop(self, cycle_times, beta_avg, beta_std, beta_min, beta_max):
         """
         Execute a robust ACADOS MPC loop, simulating with RK4
         and constructing vertical acceleration trajectories consistent with OCP.
@@ -318,7 +336,7 @@ class Controller_Acados(Controller):
 
         # --- MPC loop ---
         for _ in range(cycle_times):
-            beta_real = np.random.normal(beta_avg,beta_std)
+            beta_real = np.random.uniform(beta_min,beta_max)
             # --- Set initial state in OCP ---
             self.ocp_solver.set(0, "lbx", self.x0_val[:4])
             self.ocp_solver.set(0, "ubx", self.x0_val[:4])
@@ -387,14 +405,10 @@ class Controller_Acados(Controller):
         simX_cat = np.vstack(simX_all)
         simU_cat = np.hstack(simU_all)
         dt_opt_cat = np.vstack(dt_opt_all)
-
         # --- Visualize results ---
         robust_visualize_results_acados(
             modelX_cat,
             simX_cat,
             simU_cat,
-            self.N * cycle_times,
-            cycle_times,
-            Tf_total,
             dt_opt_cat
         )

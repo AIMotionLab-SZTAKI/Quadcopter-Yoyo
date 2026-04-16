@@ -2,7 +2,36 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 from utils.parameters import dt_optitrack as dt
+from utils.parameters import get_betas,betas_path
 import csv
+def plot_beta_histogram(bins=50, merge=False):
+    _,betas = get_betas(betas_path)
+    if betas is None or len(betas) == 0:
+        print("Nincs plottolható beta adat.")
+        return
+    
+    betas = np.array(betas)
+
+    # Opcionális diszkretizálás (összevonás)
+    if merge:
+        # egyszerű kerekítés pl. 2 tizedesre → diszkretizálás
+        betas = np.round(betas, 2)
+
+    plt.figure(figsize=(8, 5))
+    
+    plt.hist(betas, bins=bins, edgecolor='black')
+    
+    plt.title("Beta értékek hisztogramja")
+    plt.xlabel("Beta érték")
+    plt.ylabel("Gyakoriság")
+
+    # statisztikák kiírása
+
+
+ 
+    plt.grid(True, linestyle='--', alpha=0.6)
+    plt.tight_layout()
+    plt.show()
 # =========================
 # 🔹 BASIC SIGNAL UTILITIES
 # =========================

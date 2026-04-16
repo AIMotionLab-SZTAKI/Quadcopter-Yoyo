@@ -54,7 +54,6 @@ if __name__ == "__main__":
 
     # Create the drone–yoyo system with MPC control
     bby = yoyo_bumblebee_MPC.YoyoBumblebee1DOF_MPC(C)
-    #bby = yoyo_hand_MPC.YoyoHand1DOF_MPC(C)
     # Add the object to the scene:
     # position, orientation (quaternion), and color
     scn.add_object(bby, "0 0 1.", "1 0 0 0", "0.5 0.5 0.5 1")

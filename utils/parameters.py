@@ -30,7 +30,7 @@ x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipo
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
 theta_ref = 0
-theta_dot_ref = -100 # Reference angular velocity computed from initial condition
+theta_dot_ref = -110 
 h_ref = 1
 h_dot_ref = 0.0
 h_tolarance=0.5
@@ -78,20 +78,20 @@ z_max = 1.5
 R = 0.15
 
 
-meas_h_std = 0.
+meas_h_std = 0.005
 meas_h_dot_std_best = 0.0
 meas_h_dot_std_worst = 2 * meas_h_std**2
 meas_h_mean=0
 meas_h_dot_mean=meas_h_mean
 
-meas_theta_std = 0.
+meas_theta_std = 0.5
 meas_theta_dot_std_best = 0.0
 meas_theta_dot_std_worst = 2 * meas_theta_std**2
 meas_theta_std_mean=0
 meas_theta_dot_mean=meas_h_mean
 
 
-process_std = 0
+process_std = 0.004
 process_mean=0
 
 def get_betas(data_dir):
@@ -119,5 +119,6 @@ def get_betas(data_dir):
        
     }
 
-    return results, betas
-stats, B= get_betas("/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas")
+    return results,betas
+betas_path="/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas"
+stats, betas = get_betas(betas_path)
