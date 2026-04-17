@@ -461,3 +461,31 @@ def get_hddot_opt_from_simU_and_simP(simU, simP, N, dt_old,dt_new):
 
     h_ddot_opt.squeeze()
     return h_ddot_opt
+def V(x):
+    
+    theta, theta_dot, h, h_dot = x
+    z_dot = h_dot + (r0+alpha*theta) * theta_dot
+    kinetic = 0.5 * J * theta_dot**2 + 0.5 * m * (z_dot**2 + (r0 + alpha*theta)**2 * theta_dot**2)
+    potential = m * g * yoyo_height(theta,h)
+    return kinetic,potential,kinetic+potential
+
+def get_energies(x_opt):
+    K = []
+    P=[]
+    L=[]
+    for x in x_opt:
+        
+        k, p, l = V(x)
+        K.append(k)
+        P.append(p)
+        L.append(l)
+    plt.plot(K)
+    plt.plot(P)
+    plt.plot(L)
+    plt.title("Energies over time")
+
+    plt.ylabel("Energy (Joules)")
+    plt.legend(["Kinetic Energy", "Potential Energy", "Total Energy"])
+    plt.grid()
+    plt.show()
+    return np.array(K), np.array(P), np.array(L)

@@ -1,17 +1,20 @@
 from trajectory_optimization.controller import Controller
 from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 from utils.parameters import *
+from state_estimation.kalman_filter import EKF
 from utils.support import (
     get_x_u_traj,
     visualize_results_acados,
     interpolation,
     get_hddot_opt_from_simU_and_simP,
     robust_simulate_one,
-    robust_visualize_results_acados
+    robust_visualize_results_acados,
+    get_energies,
+    V
 )
+
 import numpy as np
 
-# Multiphase Optimal Control Problem (OCP)
 class Controller_Acados(Controller):
     def __init__(self, x0_val, N, params):
         """
@@ -150,13 +153,13 @@ class Controller_Acados(Controller):
             [0, 0, 1, 0, 0],  # h
             [0, 0, 0, 0, 1],  # dt
         ])
-        ocp.constraints.lbx = np.array([-100, h_min, dt_min])
+        ocp.constraints.lbx = np.array([theta_min, h_min, dt_min])
         ocp.constraints.ubx = np.array([theta_max, h_max, dt_max])
 
         # --- Terminal constraints ---
-        #ocp.constraints.idxbx_e = np.array([2])
-        #ocp.constraints.lbx_e = np.array([x_target[2]-h_tolarance])
-        #ocp.constraints.ubx_e = np.array([x_target[2]+h_tolarance])
+        ocp.constraints.idxbx_e = np.array([2])
+        ocp.constraints.lbx_e = np.array([x_target[2]-h_tolarance])
+        ocp.constraints.ubx_e = np.array([x_target[2]+h_tolarance])
 
         # --- Solver settings ---
         ocp.solver_options.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
@@ -235,32 +238,65 @@ class Controller_Acados(Controller):
         self.dt_old_param = dt_opt
         self.u_old_param = np.squeeze(simU_opt)
         return [h_i, h_dot_i, h_ddot_i]
-
-    def control_loop(self, cycle_times):
+    def reset(self):
         """
-        Execute the ACADOS MPC loop for a given number of cycles.
+        Reset the controller state (e.g., after an impact).
+        """
+        super().__init__(x0_val, N, params)
+        self.dt_old_param = 1000
+        self.u_old_param = np.zeros(N)
+        self.x_init = np.ones((N+1, 5))
+        self.u_init = np.zeros(N+1)
+    def control_loop(
+        self,
+        cycle_times,
+        x0,
+        robust: bool = False,
+        beta_avg: float = None,
+        beta_min: float = None,
+        beta_max: float = None,
+    ):
+        """
+        Unified ACADOS MPC loop.
 
         Args:
             cycle_times: Number of MPC iterations
+            robust: Whether to run robust simulation (with model mismatch)
+            beta_avg: Average beta (used for OCP state update)
+            beta_min, beta_max: Range for real system beta (robust mode)
         """
-        # --- Initialize storage ---
+
+        # --- Storage ---
+        modelX_all = []
         simX_all = []
         simU_all = []
         dt_opt_all = []
         Tf_total = 0
-
-        # Loop over MPC cycles
+        
+        # --- Initial simulation state (only used in robust mode) ---
+        x0_sim = x0.copy()
+        self.reset()
         for _ in range(cycle_times):
+
+            # --- Sample uncertainty if robust ---
+            beta_real = None
+            if robust:
+                beta_real = np.random.uniform(beta_min, beta_max)
+
             # --- Set initial state in OCP ---
             self.ocp_solver.set(0, "lbx", self.x0_val[:4])
             self.ocp_solver.set(0, "ubx", self.x0_val[:4])
 
-            # --- Update parameters for each node ---
+            # --- Set parameters ---
             for node_idx in range(self.N):
                 self.ocp_solver.set(
-                    node_idx, 
-                    "p", 
-                    np.array([node_idx, self.u_old_param[node_idx], self.dt_old_param])
+                    node_idx,
+                    "p",
+                    np.array([
+                        node_idx,
+                        self.u_old_param[node_idx],
+                        self.dt_old_param
+                    ])
                 )
 
             # --- Solve OCP ---
@@ -270,145 +306,80 @@ class Controller_Acados(Controller):
             self.ocp_solver.print_statistics()
 
             # --- Extract trajectories ---
-            simX, solverU, solverP = get_x_u_traj(self.ocp_solver, self.N)
-            dt_opt = simX[0, -1]
-            Tf_total += dt_opt * self.N
-
-            # --- Construct vertical acceleration trajectory consistent with OCP ---
-            simU_opt = get_hddot_opt_from_simU_and_simP(
-                solverU, solverP, self.N, self.dt_old_param, dt_opt
-            )
-            # --- Store trajectories ---
-            simX_all.append(simX)
-            simU_all.append(simU_opt.flatten())
-            dt_opt_all.append(dt_opt)
-
-            # --- Update dt and control for next iteration ---
-            self.dt_old_param = dt_opt
-            self.u_old_param = np.squeeze(simU_opt)
-
-            # --- Update state for next iteration ---
-            self.x0_val = np.array([
-                simX[-1, 0],
-                simX[-1, 1] * -beta,  
-                simX[-1, 2],
-                simX[-1, 3],
-                simX[-1, 4]
-            ])
-
-            # --- Print timing ---
-            t_total = self.ocp_solver.get_stats("time_tot")
-            print(f"Total solution time: {t_total * 1000:.3f} ms")
-
-        # --- Concatenate results ---
-        simX_cat = np.vstack(simX_all)
-        simU_cat = np.hstack(simU_all)
-        dt_opt_cat = np.vstack(dt_opt_all)
-        # --- Visualize results ---
-        visualize_results_acados(
-            simX_cat,
-            simU_cat,
-            self.N * cycle_times,
-            cycle_times,
-            dt_opt_cat
-        )
-    def robust_control_loop(self, cycle_times, beta_avg, beta_std, beta_min, beta_max):
-        """
-        Execute a robust ACADOS MPC loop, simulating with RK4
-        and constructing vertical acceleration trajectories consistent with OCP.
-
-        Args:
-            cycle_times: Number of MPC iterations
-            beta_min: Minimum beta factor for velocity sign inversion
-            beta_max: Maximum beta factor
-            beta_avg: Average beta (not currently used)
-        """
-        # --- Initialize storage ---
-        modelX_all = []
-        simX_all = []
-        simU_all = []
-        dt_opt_all = []
-        Tf_total = 0
-
-        # Initial simulation state
-        x0_sim = self.x0_val[:4].copy()
-        
-
-        # --- MPC loop ---
-        for _ in range(cycle_times):
-            beta_real = np.random.uniform(beta_min,beta_max)
-            # --- Set initial state in OCP ---
-            self.ocp_solver.set(0, "lbx", self.x0_val[:4])
-            self.ocp_solver.set(0, "ubx", self.x0_val[:4])
-
-            # --- Set parameters for each node ---
-            for node_idx in range((self.N)):
-                self.ocp_solver.set(
-                    node_idx, 
-                    "p", 
-                    np.array([node_idx, self.u_old_param[node_idx], self.dt_old_param])
-                )
-
-            # --- Solve OCP ---
-            status = self.ocp_solver.solve()
-            if status != 0:
-                raise Exception(f"ACADOS returned status {status}.")
-            self.ocp_solver.print_statistics()
-
-            # --- Extract trajectories from solver ---
             modelX, solverU, solverP = get_x_u_traj(self.ocp_solver, self.N)
             dt_opt = modelX[0, -1]
             Tf_total += dt_opt * self.N
 
-            # --- Construct vertical acceleration trajectory consistent with OCP ---
+            # --- Compute control trajectory ---
             simU_opt = get_hddot_opt_from_simU_and_simP(
                 solverU, solverP, self.N, self.dt_old_param, dt_opt
             )
-            # --- Simulate system using RK4 ---
-            simX = robust_simulate_one(
-                x0_sim,
-                simU_opt,          # control sequence
-                self.dt_old_param, # previous dt
-                dt_opt,            # new dt from OCP
-            )
 
-            # --- Store trajectories ---
+            # --- Simulation ---
+            if robust:
+                simX = robust_simulate_one(
+                    x0_sim,
+                    simU_opt,
+                    self.dt_old_param,
+                    dt_opt,
+                )
+            else:
+                simX = modelX  # no mismatch
+
+            # --- Store ---
             modelX_all.append(modelX)
             simX_all.append(simX)
             simU_all.append(simU_opt.flatten())
             dt_opt_all.append(dt_opt)
 
-            # --- Update internal state for next iteration ---
+            # --- Update params ---
             self.dt_old_param = dt_opt
             self.u_old_param = np.squeeze(simU_opt)
 
-            # --- Next initial states for OCP and simulation ---
+            # --- Update OCP state ---
+            beta_used = beta_avg if robust else beta
+
             self.x0_val = np.array([
                 simX[-1, 0],
-                simX[-1, 1] * -beta_avg,
+                simX[-1, 1] * -beta_used,
                 simX[-1, 2],
                 simX[-1, 3],
                 modelX[-1, 4]
             ])
-            x0_sim = np.array([
-                simX[-1, 0],
-                simX[-1, 1] * -beta_real,
-                simX[-1, 2],
-                simX[-1, 3]
-            ])
-            # --- Print timing ---
+
+            # --- Update simulation state (robust only) ---
+            if robust:
+                x0_sim = np.array([
+                    simX[-1, 0],
+                    simX[-1, 1] * -beta_real,
+                    simX[-1, 2],
+                    simX[-1, 3]
+                ])
+
+            # --- Timing ---
             t_total = self.ocp_solver.get_stats("time_tot")
             print(f"Total solution time: {t_total * 1000:.3f} ms")
 
-        # --- Concatenate results ---
+        # --- Concatenate ---
         modelX_cat = np.vstack(modelX_all)
         simX_cat = np.vstack(simX_all)
         simU_cat = np.hstack(simU_all)
         dt_opt_cat = np.vstack(dt_opt_all)
-        # --- Visualize results ---
-        robust_visualize_results_acados(
-            modelX_cat,
-            simX_cat,
-            simU_cat,
-            dt_opt_cat
-        )
+
+        #K, P, L = get_energies(modelX_cat[:,0:4])
+        # --- Visualization ---
+        if robust:
+            robust_visualize_results_acados(
+                modelX_cat,
+                simX_cat,
+                simU_cat,
+                dt_opt_cat
+            )
+        else:
+            visualize_results_acados(
+                simX_cat,
+                simU_cat,
+                self.N * cycle_times,
+                cycle_times,
+                dt_opt_cat
+            )

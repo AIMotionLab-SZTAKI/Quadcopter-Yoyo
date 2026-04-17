@@ -22,10 +22,11 @@ U_max = 5.5          # Maximum control input
 h_min = 0.7         # Minimum height
 h_max = 1.8         # Maximum height
 theta_max=(-r0+np.sqrt(r0**2-4*(-L*alpha/2)))/(2*alpha/2)
-
+theta_min=-100
+theta_0=theta_max-16
 
 # === Initial values ===
-x0_val = np.array([theta_max-10, 0, 1., 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
+x0_val = np.array([theta_0, 0, 1., 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
 x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipopt solver)
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
@@ -33,9 +34,9 @@ theta_ref = 0
 theta_dot_ref = -110 
 h_ref = 1
 h_dot_ref = 0.0
-h_tolarance=0.5
+h_tolarance = 0.1
 
-max_computing_time = 0.1      # Max time per ACADOS solve (seconds)
+max_computing_time = 0.1     # Max time per ACADOS solve (seconds)
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])
 # === Parameter dictionary for the Controller class ===
 params = {
@@ -61,7 +62,7 @@ params = {
 }
 
 
-simulation_time=100
+simulation_time=5
 
 optitrack_ip = "192.168.2.141"
 dt_optitrack=1/120
@@ -78,20 +79,20 @@ z_max = 1.5
 R = 0.15
 
 
-meas_h_std = 0.005
+meas_h_std = 0.001
 meas_h_dot_std_best = 0.0
 meas_h_dot_std_worst = 2 * meas_h_std**2
 meas_h_mean=0
 meas_h_dot_mean=meas_h_mean
 
-meas_theta_std = 0.5
+meas_theta_std = 1
 meas_theta_dot_std_best = 0.0
 meas_theta_dot_std_worst = 2 * meas_theta_std**2
 meas_theta_std_mean=0
 meas_theta_dot_mean=meas_h_mean
 
 
-process_std = 0.004
+process_std = 0.001
 process_mean=0
 
 def get_betas(data_dir):
