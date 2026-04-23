@@ -32,6 +32,11 @@ import matplotlib.pyplot as plt
 #print(alpha,m,J,r0,beta_m,beta_b)
 C_Ac = Controller_Acados(x0_val, N, params)
 
-C_Ac.control_loop(10,x0_val[0:4],False)
+#C_Ac.control_loop(10,x0_val[0:4],False)
 #plot_beta_histogram()
-C_Ac.control_loop(100,x0_val[0:4],True,stats['beta_avg'],stats['beta_min'],stats['beta_max'])
+C_Ac.control_loop(10,x0_val[0:4],False)
+C_Ac.control_loop(10,x0_val[0:4],True,stats['beta_avg'],stats['beta_min'],stats['beta_max'])
+C_Ac.trajectories(10,10,x0_val[0:4],stats['beta_avg'],stats['beta_min'],stats['beta_max'])
+# Jegyzet
+# Egy trajektória alpha, J
+# Leírva progress

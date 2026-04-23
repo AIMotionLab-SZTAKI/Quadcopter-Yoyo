@@ -1,16 +1,14 @@
 from trajectory_optimization.controller import Controller
 from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 from utils.parameters import *
-from state_estimation.kalman_filter import EKF
 from utils.support import (
     get_x_u_traj,
+    plot_trajectory_experiments,
     visualize_results_acados,
     interpolation,
     get_hddot_opt_from_simU_and_simP,
     robust_simulate_one,
-    robust_visualize_results_acados,
-    get_energies,
-    V
+    robust_visualize_results_acados
 )
 
 import numpy as np
@@ -247,6 +245,9 @@ class Controller_Acados(Controller):
         self.u_old_param = np.zeros(N)
         self.x_init = np.ones((N+1, 5))
         self.u_init = np.zeros(N+1)
+    def control_loop_reset(self):
+        self.E=None
+        self.B=[]
     def control_loop(
         self,
         cycle_times,
@@ -255,6 +256,7 @@ class Controller_Acados(Controller):
         beta_avg: float = None,
         beta_min: float = None,
         beta_max: float = None,
+        plot: bool = True
     ):
         """
         Unified ACADOS MPC loop.
@@ -276,12 +278,18 @@ class Controller_Acados(Controller):
         # --- Initial simulation state (only used in robust mode) ---
         x0_sim = x0.copy()
         self.reset()
+        self.J_sim=np.random.uniform(J_mean-J_e,J_mean+J_e)
+        self.alpha_sim=np.random.uniform(alpha_mean-alpha_e,alpha_mean+alpha_e)
+        self.B=[]
+        J_sim=np.copy(self.J_sim)
+        alpha_sim=np.copy(self.alpha_sim)
         for _ in range(cycle_times):
 
             # --- Sample uncertainty if robust ---
             beta_real = None
             if robust:
                 beta_real = np.random.uniform(beta_min, beta_max)
+               
 
             # --- Set initial state in OCP ---
             self.ocp_solver.set(0, "lbx", self.x0_val[:4])
@@ -322,6 +330,8 @@ class Controller_Acados(Controller):
                     simU_opt,
                     self.dt_old_param,
                     dt_opt,
+                    J_sim,
+                    alpha_sim
                 )
             else:
                 simX = modelX  # no mismatch
@@ -355,7 +365,8 @@ class Controller_Acados(Controller):
                     simX[-1, 2],
                     simX[-1, 3]
                 ])
-
+                self.B.append(beta_real)
+               
             # --- Timing ---
             t_total = self.ocp_solver.get_stats("time_tot")
             print(f"Total solution time: {t_total * 1000:.3f} ms")
@@ -369,17 +380,40 @@ class Controller_Acados(Controller):
         #K, P, L = get_energies(modelX_cat[:,0:4])
         # --- Visualization ---
         if robust:
-            robust_visualize_results_acados(
-                modelX_cat,
-                simX_cat,
-                simU_cat,
-                dt_opt_cat
-            )
+            self.E=np.sum(np.abs(simX_cat-modelX_cat[:,0:4]))
         else:
-            visualize_results_acados(
-                simX_cat,
-                simU_cat,
+            self.E=0
+        if plot:
+            if robust:
+                robust_visualize_results_acados(
+                    modelX_cat,
+                    simX_cat,
+                    simU_cat,
+                    dt_opt_cat
+                )
+                
+            else:
+                visualize_results_acados(
+                    simX_cat,
+                    simU_cat,
                 self.N * cycle_times,
                 cycle_times,
                 dt_opt_cat
-            )
+                )
+        
+    def trajectories(self, cycle_times, super_cyles, x0,
+        beta_avg=None, beta_min=None, beta_max=None):
+        self.control_loop_reset()
+        B, E, Js, alphas = [], [], [], []
+
+        for i in range(super_cyles):
+            self.control_loop(cycle_times, x0, True, beta_avg, beta_min, beta_max,False)
+
+            B.append(self.B)
+            E.append(self.E)
+            Js.append(self.J_sim)
+            alphas.append(self.alpha_sim)
+
+            self.control_loop_reset()
+        plot_trajectory_experiments(B, E, Js, alphas)
+        return B, E, Js, alphas

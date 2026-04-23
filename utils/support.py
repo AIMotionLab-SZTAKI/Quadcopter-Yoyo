@@ -8,13 +8,12 @@ from typing import Union
 from scipy.interpolate import CubicSpline
 
 # --- Dynamics: RK4 integrator ---
-def rk4_step(state, u, dt):
+def rk4_step(state, u, dt,J=J,alpha=alpha):
     # Unpack state vector
     theta     = state[0]   # angular position
     theta_dot = state[1]   # angular velocity
     h         = state[2]   # vertical position
     h_dot     = state[3]   # vertical velocity
-
     # Radius as a function of angle
     r = lambda xx: r0 + alpha * xx
     
@@ -65,9 +64,7 @@ def rk4_step(state, u, dt):
     return state_next, L_step
 
 
-def robust_simulate_one(x0, U, dt_old, dt_new):
-
-    import numpy as np
+def robust_simulate_one(x0, U, dt_old, dt_new,J_sim=J,alpha_sim=alpha):
 
     if hasattr(x0, "full"):
         x0 = np.array(x0.full()).flatten()
@@ -90,7 +87,7 @@ def robust_simulate_one(x0, U, dt_old, dt_new):
         u = U[node_index]
 
         # --- tiszta dinamika ---
-        x, _ = rk4_step(x, float(u), dt)
+        x, _ = rk4_step(x, float(u), dt,J_sim,alpha_sim)
         x = np.array(x).flatten()
 
         # =========================
@@ -99,39 +96,16 @@ def robust_simulate_one(x0, U, dt_old, dt_new):
         process_noise = np.random.normal(process_mean, process_std, size=x.shape)
         x = x + process_noise
 
-        # =========================
-        # 🔥 ÁLLAPOTFÜGGŐ MÉRÉSI ZAJ
-        # =========================
-
-        theta_dot = x[1]
-        h_dot = x[3]
-        tau = 2 * N
-        # ---- theta_dot zaj ----
-        theta_dot_std = meas_theta_dot_std_best + \
-            (meas_theta_dot_std_worst - meas_theta_dot_std_best) * np.exp(-node_index/tau)
-
-        # ---- h_dot zaj ----
-        h_dot_std = meas_h_dot_std_best + \
-            (meas_h_dot_std_worst - meas_h_dot_std_best) * np.exp(-abs(h_dot))
-
+       
 
 
         X.append(x.copy())
         
-    # =========================
-    # MÉRÉSI ZAJ
-    # =========================
-    meas_noise = np.array([
-            np.random.normal(meas_theta_std_mean, meas_theta_std,N+1),     # theta
-            np.random.normal(meas_theta_dot_mean, theta_dot_std,N+1),      # theta_dot 
-            np.random.normal(meas_h_mean, meas_h_std,N+1),                 # h
-            np.random.normal(meas_h_dot_mean, h_dot_std,N+1)               # h_dot 
-    ])
+   
 
-    X_meas = X + meas_noise.T
       
 
-    return np.array(X_meas)
+    return np.array(X)
 
 # Yoyo vertical position as a function of angle and drone height
 yoyo_height = lambda theta, h: h - L + r0*theta + (alpha/2)*theta**2
@@ -489,3 +463,59 @@ def get_energies(x_opt):
     plt.grid()
     plt.show()
     return np.array(K), np.array(P), np.array(L)
+def plot_trajectory_experiments(B, E, Js, alphas):
+    """
+    B: list of lists (beta samples per run)
+    E: list (error per run)
+    Js: list (J per run)
+    alphas: list (alpha per run)
+    """
+
+    # --- Flatten beta ---
+    B_flat = np.concatenate(B)
+
+    fig = plt.figure(figsize=(14, 10), constrained_layout=True)
+
+    # =========================
+    # 1. Error per run
+    # =========================
+    ax1 = plt.subplot(2, 2, 1)
+    ax1.plot(E, marker='o')
+    ax1.set_title("Error per run")
+    ax1.set_xlabel("Run index")
+    ax1.set_ylabel("Error")
+    ax1.grid()
+
+    # =========================
+    # 2. Beta distribution
+    # =========================
+    ax2 = plt.subplot(2, 2, 2)
+    ax2.hist(B_flat, bins=30)
+    ax2.axvline(stats["beta_avg"], color='red', linestyle='--', label=f"Beta avg: {stats["beta_avg"]:.4f}")
+    ax2.set_title("Beta distribution")
+    ax2.set_xlabel("beta")
+    ax2.set_ylabel("count")
+    ax2.grid()
+
+    ax3 = plt.subplot(2, 2, 3)
+
+    runs = np.arange(len(Js))
+
+    ax3.plot(runs, Js, marker='o', label="J_k")
+    ax3.axhline(J_mean, color='red', linestyle='--')
+    ax3.set_xlabel("Run index")
+    ax3.set_ylabel("Parameter value")
+    ax3.set_title("J over runs")
+    ax3.legend()
+    ax3.grid()
+    
+    ax4 = plt.subplot(2, 2, 4)
+    ax4.plot(runs, alphas, marker='o', label="alpha_k")
+    ax4.axhline(alpha_mean, color='red', linestyle='--')
+    ax4.set_title("alpha over runs")
+    ax4.set_xlabel("Run index")
+    ax4.set_ylabel("Parameter value")
+    ax4.legend()
+    ax4.grid()
+
+    plt.show()

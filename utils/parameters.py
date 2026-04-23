@@ -31,7 +31,7 @@ x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipo
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
 theta_ref = 0
-theta_dot_ref = -110 
+theta_dot_ref = -110
 h_ref = 1
 h_dot_ref = 0.0
 h_tolarance = 0.1
@@ -79,21 +79,16 @@ z_max = 1.5
 R = 0.15
 
 
-meas_h_std = 0.001
-meas_h_dot_std_best = 0.0
-meas_h_dot_std_worst = 2 * meas_h_std**2
-meas_h_mean=0
-meas_h_dot_mean=meas_h_mean
-
-meas_theta_std = 1
-meas_theta_dot_std_best = 0.0
-meas_theta_dot_std_worst = 2 * meas_theta_std**2
-meas_theta_std_mean=0
-meas_theta_dot_mean=meas_h_mean
-
 
 process_std = 0.001
 process_mean=0
+
+
+J_e=1e-5
+J_mean=J
+
+alpha_e=1e-6
+alpha_mean=alpha
 
 def get_betas(data_dir):
     betas = []
