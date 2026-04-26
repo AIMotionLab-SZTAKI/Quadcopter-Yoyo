@@ -1,5 +1,5 @@
 import casadi as ca
-from utils.support import visualize_results_casadi, disassemble, interpolation, rk4_step
+from utils.support import visualize_results, disassemble, interpolation, rk4_step
 from trajectory_optimization.controller import Controller
 import numpy as np
 from utils.parameters import *
@@ -122,12 +122,10 @@ class Controller_CasAdi(Controller):
 
                 # Terminal constraints and terminal cost
                 if k == self.N - 1:
-                    g += [state_k_end[0], state_k[2] - 1]
-                    lbg += [0, -0.01]
-                    ubg += [0, 0.01]
-                    Q_terminal = 100 * ca.diag(ca.DM([10, 100]))
-                    err = (state_k_end - self.x_target)[[1, 3]]
-                    J += ca.mtimes([err.T, Q_terminal, err])
+                   
+                    Q_mat = 100 * np.diag([1, 0.01, 10, 1])
+                    err = (state_k_end - self.x_target)
+                    J += ca.mtimes([err.T, Q_mat, err])
         # Assemble the NLP problem
         prob = {'f': J, 'x': ca.vertcat(*w), 'g': ca.vertcat(*g)}
         return prob, w, lbw, ubw, lbg, ubg
@@ -188,7 +186,7 @@ class Controller_CasAdi(Controller):
 
             sol = solver(x0=self.x0_init, lbx=lbw, ubx=ubw, lbg=lbg, ubg=ubg)
             w_opt = sol['x'].full().flatten()
-            w_all.append(w_opt)
+            w_all.append(w_opt[:-5])
 
             # Update current state for the next MPC iteration
             self.x0_val[0] = w_opt[-4]
@@ -215,11 +213,11 @@ class Controller_CasAdi(Controller):
         Tf = sum([N * dt for dt in dt_opt_cat])
 
         # Visualization
-        visualize_results_casadi(
+        visualize_results(
             w_cat,
-            N * cyclenumber,
-            cyclenumber,
+            u_cat,
             Tf,
             dt_opt_cat,
-            u_cat
+            cyclenumber,
+            "casadi"
         )

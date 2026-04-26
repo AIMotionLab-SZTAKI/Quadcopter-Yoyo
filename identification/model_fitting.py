@@ -20,7 +20,7 @@ from state_estimation.kalman_filter import EKF
 # =========================
 # 🔹 SYSTEM VALIDATION
 # =========================
-def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
+def closed_loop_validation(z_i, alpha, m, J, r0, beta):
     """
     Closed-loop validation with EKF synchronization markers and error plotting.
     """
@@ -36,7 +36,7 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
     h = compute_h(z_i)
 
     # === EKF init ===
-    filter = EKF(r0, alpha, m, J, L, h, dt, beta_m, beta_b)
+    filter = EKF(r0, alpha, m, J, L, h, dt, beta)
 
     theta_0 = compute_theta(z[0], L, h, r0, alpha)
     theta_dot_0 = z_dot[0] / radius(theta_0, r0, alpha)
@@ -204,11 +204,9 @@ def fit_parameters(Z_list):
     J_var = opti.variable()
     opti.set_initial(J_var, J)
 
-    beta_m = opti.variable()
-    opti.set_initial(beta_m, 0)
+    beta = opti.variable()
+    opti.set_initial(beta, 0.95)
 
-    beta_b = opti.variable()
-    opti.set_initial(beta_b, 1)
 
     # Constants
     r0_var = r0
@@ -243,9 +241,7 @@ def fit_parameters(Z_list):
 
         opti.set_initial(x, np.array([theta_initial, theta_dot_initial]))
 
-        # --- Collision parameters ---
-        beta = opti.variable(1, len(collision_indices)-1)
-        opti.set_initial(beta, np.ones(len(collision_indices)-1) * 0.9)
+
 
         # --- Initial derivatives ---
         z_dot_0 = average_z_dot(z_flat)
@@ -286,15 +282,9 @@ def fit_parameters(Z_list):
                     # Constraint: theta above minimum
                     opti.subject_to(x[0, k] > theta_min)
                     
-                    beta_k = beta[:, collision_counter]
+            
 
-                    opti.subject_to(
-                        beta_k == beta_model(x_next[1], beta_m, beta_b)
-                    )
-                    opti.subject_to(beta_k > 0.75)
-                    opti.subject_to(beta_k < 1)
-
-                    x_next = ca.vertcat(x_next[0], -x_next[1] * beta_k)
+                    x_next = ca.vertcat(x_next[0], -x_next[1] * beta)
                     collision_counter += 1
 
                 # --- State continuity ---
@@ -308,7 +298,8 @@ def fit_parameters(Z_list):
     opti.subject_to(1e-6 < J_var)
     opti.subject_to(J_var < 0.01)
 
-    opti.subject_to(beta_b > 0)
+    opti.subject_to(0.75 < beta)
+    opti.subject_to(beta < 1)
 
     # === Solver ===
     opti.solver("ipopt", {}, {"print_level": 5})
@@ -327,6 +318,5 @@ def fit_parameters(Z_list):
         m_var,
         sol.value(J_var),
         r0_var,
-        sol.value(beta_m),
-        sol.value(beta_b),
+        sol.value(beta)
     )

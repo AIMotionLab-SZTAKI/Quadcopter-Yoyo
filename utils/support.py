@@ -123,62 +123,7 @@ def disassemble(opt):
     return [theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, dt_opt]
 
 
-# Visualization of CasADi MPC results
-def visualize_results_casadi(w_opt, N, cyclenumber, Tf, dt_opt_cat, u_opt):
-    """
-    Visualize MPC results with multiple dt_opt periods.
-    """
-    # Split optimization vector
-    [theta_opt, theta_dot_opt, h_opt, h_dot_opt, h_ddot_opt, _] = disassemble(w_opt)
 
-    # Global time grid
-    tgrid = np.linspace(0, Tf, len(theta_opt))
-
-    # Create 4 subplots with shared x-axis
-    fig, axs = plt.subplots(4, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
-    fig.suptitle("Optimized Trajectories", fontsize=16)
-
-    # Compute MPC cycle boundaries
-    mpc_times = []
-    cumulative_time = 0.0
-    for dt in dt_opt_cat:
-        cumulative_time += 100 * dt
-        mpc_times.append(cumulative_time)
-
-    # Angular dynamics
-    axs[0].plot(tgrid, theta_opt, '--', label="Angle")
-    axs[0].plot(tgrid, theta_dot_opt, '--', label="Angular velocity")
-    axs[0].set_ylabel(r"$\theta$ [rad], $\dot{\theta}$ [rad/s]")
-    axs[0].set_title("Yoyo angular dynamics")
-    axs[0].legend()
-
-    # Height trajectories
-    axs[1].plot(tgrid, h_opt, '--', label="Drone height")
-    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
-    axs[1].set_ylabel(r"$h$ [m], $z$ [m]")
-    axs[1].set_title("Yoyo height and drone height")
-    axs[1].legend()
-
-    # Vertical velocity
-    axs[2].plot(tgrid, h_dot_opt, '--', label="Vertical velocity")
-    axs[2].set_ylabel(r"$\dot{h}$ [m/s]")
-    axs[2].set_title("Vertical velocity")
-    axs[2].legend()
-
-    # Control input
-    axs[3].step(tgrid[:-cyclenumber], u_opt, where="post", label="Control input")
-    axs[3].set_ylabel(r"$\ddot{h}$ [m/s$^2$]")
-    axs[3].set_title("Control input")
-    axs[3].set_xlabel("Time [s]")
-    axs[3].legend()
-
-    # Draw MPC cycle boundaries
-    for ax in axs:
-        for t in mpc_times:
-            ax.axvline(t, color="red", linestyle="--", alpha=0.5)
-
-    plt.savefig("casadi_optimized_trajectories.svg", format="svg")
-    plt.show()
 
 
 
@@ -192,7 +137,7 @@ def build_time_grid(n_points, dt_opt_cat):
 
     current_time = 0.0
 
-    N = 101
+    N = 100
     i_cycle = 0
 
     while len(t) < n_points:
@@ -218,46 +163,74 @@ def build_time_grid(n_points, dt_opt_cat):
 
     return np.array(t_ends), np.array(t[:n_points])
 
-# Visualization of ACADOS results
-def visualize_results_acados(x_opt, u_opt, N, cycle_times, dt_opt_cat):
-    t_ends,tgrid = build_time_grid(len(x_opt), dt_opt_cat)
-    theta_opt     = x_opt[:, 0]
-    theta_dot_opt = x_opt[:, 1]
-    h_opt         = x_opt[:, 2]
-    h_dot_opt     = x_opt[:, 3]
+def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casadi"):
+    """
+    Unified visualization for CasADi and acados results.
 
-    fig, axs = plt.subplots(3, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
+    Parameters:
+    - x_opt: state vector (CasADi: w_opt, acados: x_opt)
+    - u_opt: control input
+    - Tf: final time
+    - dt_opt_cat: time steps
+    - cyclenumber: only needed for CasADi
+    - mode: "casadi" or "acados"
+    """
+
+    # --- Extract states ---
+    if mode == "casadi":
+        theta_opt, theta_dot_opt, h_opt, h_dot_opt, _, _ = disassemble(x_opt)
+        t_ends, tgrid = build_time_grid(len(theta_opt), dt_opt_cat)
+    elif mode == "acados":
+        theta_opt     = x_opt[:, 0]
+        theta_dot_opt = x_opt[:, 1]
+        h_opt         = x_opt[:, 2]
+        h_dot_opt     = x_opt[:, 3]
+        t_ends, tgrid = build_time_grid(len(x_opt), dt_opt_cat)
+    else:
+        raise ValueError("mode must be 'casadi' or 'acados'")
+
+    # --- Time grid ---
+   
+
+    # --- Number of subplots ---
+    n_plots = 4 if mode == "casadi" else 3
+    fig, axs = plt.subplots(n_plots, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
     fig.suptitle("Optimized Trajectories", fontsize=16)
 
-
-
-    # Angular dynamics
+    # --- Angular dynamics ---
     axs[0].plot(tgrid, theta_opt, '--', label="Angle")
     axs[0].plot(tgrid, theta_dot_opt, '--', label="Angular velocity")
     axs[0].set_title("Yoyo angular dynamics")
     axs[0].legend()
 
-    # Height dynamics
+    # --- Height ---
     axs[1].plot(tgrid, h_opt, '--', label="Drone height")
     axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
     axs[1].set_title("Yoyo height and drone height")
     axs[1].legend()
 
+    # --- Vertical velocity (only CasADi) ---
+    if mode == "casadi":
+        axs[2].plot(tgrid, h_dot_opt, '--', label="Vertical velocity")
+        axs[2].set_title("Vertical velocity")
+        axs[2].legend()
 
-    
+        axs[3].step(tgrid, u_opt, where="post", label="Control input")
+        axs[3].set_xlabel("Time [s]")
+        axs[3].legend()
+    else:
+        axs[2].step(tgrid, u_opt, where="post", label="Control input")
+        axs[2].set_xlabel("Time [s]")
+        axs[2].legend()
 
-    # Control input
-    axs[2].step(tgrid[:-cycle_times], u_opt, where="post", label="Control input")
-    axs[2].set_title("Control input")
-    axs[2].set_xlabel("Time [s]")
-    axs[2].legend()
-
-    # Draw MPC cycle boundaries
+    # --- MPC cycle boundaries ---
     for ax in axs:
         for t in t_ends:
             ax.axvline(t, color="red", linestyle="--", alpha=0.5)
 
-    plt.savefig("acados_optimized_trajectories.svg", format="svg")
+    # --- Save ---
+    filename = f"{mode}_optimized_trajectories.svg"
+    plt.savefig(filename, format="svg")
     plt.show()
 
 

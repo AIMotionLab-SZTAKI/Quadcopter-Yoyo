@@ -10,7 +10,7 @@ from identification.preprocess_data import (
 )
 
 class EKF:
-    def __init__(self, r0, alpha, m, J, L, h, dt, beta_m, beta_b):
+    def __init__(self, r0, alpha, m, J, L, h, dt, beta):
         # Model parameters
         self.r0 = r0
         self.alpha = alpha
@@ -19,8 +19,7 @@ class EKF:
         self.L = L
         self.h = h
         self.dt = dt
-        self.beta_m = beta_m
-        self.beta_b = beta_b
+        self.beta = beta  # Coefficient of restitution for impact
         self.toggle = True  # Toggle for impact/reset logic
 
         # Casadi functions for Jacobians
@@ -37,8 +36,7 @@ class EKF:
 
     def reset(self):
         """Reset the velocity during impact and optionally inflate covariance."""
-        beta = beta_model(self.x[1], self.beta_m, self.beta_b)
-        theta_dot = -self.x[1] * beta
+        theta_dot = -self.x[1] * self.beta
         self.x[1] = theta_dot  # Only reset the velocity
         self.P *= 1.5           # Inflate covariance after impact
     def create_F_function(self):

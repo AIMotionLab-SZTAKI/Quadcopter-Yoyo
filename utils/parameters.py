@@ -7,10 +7,10 @@ import csv
 L = 0.5             # Length of the pendulum or rope (meters)
 m = 0.066           # Mass (kg)
 r0 = 0.005          # Initial radius or reference length (meters)
-J = 6.324690966323201e-05     # Moment of inertia (kg*m^2)
-alpha = 1.4178651356745504e-06   # Coefficent of the radius function
+J = 6.908495504678889e-05     # Moment of inertia (kg*m^2)
+alpha = 3.72134120688951e-06   # Coefficent of the radius function
 g = 9.81            # Gravitational acceleration (m/s^2)
-beta = 0.90         # Damping coefficient
+beta = 0.88         # Damping coefficient
 # === MPC parameters ===
 dt_max = 0.05       # Maximum allowed time step
 dt_min = 0.001      # Minimum allowed time step

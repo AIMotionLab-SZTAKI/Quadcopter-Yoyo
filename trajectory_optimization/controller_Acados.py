@@ -4,7 +4,7 @@ from utils.parameters import *
 from utils.support import (
     get_x_u_traj,
     plot_trajectory_experiments,
-    visualize_results_acados,
+    visualize_results,
     interpolation,
     get_hddot_opt_from_simU_and_simP,
     robust_simulate_one,
@@ -336,9 +336,9 @@ class Controller_Acados(Controller):
             else:
                 simX = modelX  # no mismatch
 
-            # --- Store ---
-            modelX_all.append(modelX)
-            simX_all.append(simX)
+
+            modelX_all.append(modelX[:-1, :])
+            simX_all.append(simX[:-1, :])
             simU_all.append(simU_opt.flatten())
             dt_opt_all.append(dt_opt)
 
@@ -393,12 +393,14 @@ class Controller_Acados(Controller):
                 )
                 
             else:
-                visualize_results_acados(
-                    simX_cat,
-                    simU_cat,
+                visualize_results(
+                simX_cat,
+                simU_cat,
                 self.N * cycle_times,
+                dt_opt_cat,
                 cycle_times,
-                dt_opt_cat
+                "acados"
+                
                 )
         
     def trajectories(self, cycle_times, super_cyles, x0,
