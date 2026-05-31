@@ -67,7 +67,7 @@ simulation_time=5
 optitrack_ip = "192.168.2.141"
 dt_optitrack=1/120
 grav=9.81
-measurments="mesurments/data/"
+measurments="mesurments/data"
 
 
 # === Parameters for the measurment
@@ -89,9 +89,10 @@ J_mean=J
 
 alpha_e=1e-6
 alpha_mean=alpha
-
 def get_betas(data_dir):
     betas = []
+    series_ids = []
+    types = []
 
     files = sorted(f for f in os.listdir(data_dir) if f.endswith(".csv"))
 
@@ -103,18 +104,24 @@ def get_betas(data_dir):
 
             for row in reader:
                 betas.append(float(row["beta"]))
+                series_ids.append(int(row["series_id"]))
+                types.append(row["type"].strip().lower())
 
     betas = np.array(betas)
-    
+    series_ids = np.array(series_ids)
+    types = np.array(types)
+
+    # 🔥 CSAK DATA szűrés
+    betas_data = betas[types == "data"]
 
     results = {
-        "beta_min": np.min(betas) if len(betas) > 0 else None,
-        "beta_max": np.max(betas) if len(betas) > 0 else None,
-        "beta_avg": np.mean(betas) if len(betas) > 0 else None,
-        "beta_std": np.std(betas) if len(betas) > 0 else None
-       
+        "beta_min": np.min(betas_data) if len(betas_data) > 0 else None,
+        "beta_max": np.max(betas_data) if len(betas_data) > 0 else None,
+        "beta_avg": np.mean(betas_data) if len(betas_data) > 0 else None,
+        "beta_std": np.std(betas_data) if len(betas_data) > 0 else None,
+        "count": len(betas_data)
     }
 
-    return results,betas
+    return results, betas, types
 betas_path="/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas"
-stats, betas = get_betas(betas_path)
+results, betas,types= get_betas(betas_path)

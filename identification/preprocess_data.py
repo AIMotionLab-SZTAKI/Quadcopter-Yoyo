@@ -4,32 +4,35 @@ import os
 from utils.parameters import dt_optitrack as dt
 from utils.parameters import get_betas,betas_path
 import csv
-def plot_beta_histogram(bins=50, merge=False):
-    _,betas = get_betas(betas_path)
-    if betas is None or len(betas) == 0:
-        print("Nincs plottolható beta adat.")
-        return
-    
-    betas = np.array(betas)
 
-    # Opcionális diszkretizálás (összevonás)
+def plot_beta_histogram(bins=50, merge=False):
+    _, betas, types = get_betas(betas_path)
+
+    if betas is None or len(betas) == 0:
+        print("No beta data available.")
+        return
+
+    betas = np.array(betas)
+   
+
+
+
     if merge:
-        # egyszerű kerekítés pl. 2 tizedesre → diszkretizálás
         betas = np.round(betas, 2)
 
+    betas_data = betas[types == "data"]
+
     plt.figure(figsize=(8, 5))
-    
-    plt.hist(betas, bins=bins, edgecolor='black')
-    
-    plt.title("Beta értékek hisztogramja")
-    plt.xlabel("Beta érték")
-    plt.ylabel("Gyakoriság")
 
-    # statisztikák kiírása
+    plt.hist(betas_data, bins=bins, alpha=0.6, label="betas for Scenario 2", edgecolor='black')
 
+    plt.title("Distribution of $\u03B2$ values")
+    plt.xlabel("$\u03B2$ value")
+    plt.ylabel("Frequency")
 
- 
+    plt.legend(loc="upper right")
     plt.grid(True, linestyle='--', alpha=0.6)
+
     plt.tight_layout()
     plt.show()
 # =========================
@@ -236,39 +239,71 @@ def average_z_dot(z, window=10):
 
 def plot_measurement(z):
     """
-    Plot z_dot, smoothed z_dot, and mark collision points.
+    Plot z and z_dot in time domain with collision markers.
     """
+    dt = 1/120
+
     drop_idx = find_drop_region(z)
+    final_idx = get_final_index(z)
+
     collisions = get_collision_indices(z)
+
+    t = np.arange(final_idx - drop_idx) * dt
+
+    z_seg = z[drop_idx:final_idx]
     z_dot = compute_derivative(z)
-    z_dot_avg = average_z_dot(z)
+    z_dot_seg = z_dot[drop_idx:final_idx]
+    fig, ax1 = plt.subplots(figsize=(12,5))
 
-    t = np.arange(len(z) - drop_idx)
-    plt.figure(figsize=(12,5))
-    plt.plot(t, z_dot[drop_idx:], label="z_dot")
-    plt.plot(t, z_dot_avg[drop_idx:], label="avg z_dot")
+    # z
+    ax1.plot(t, z_seg, label="z [m]")
+    ax1.set_xlabel("Time [s]")
+    ax1.set_ylabel("z [m]")
+    ax1.grid(True)
 
-    # Mark collisions
+    # z_dot (secondary axis)
+    ax2 = ax1.twinx()
+    ax2.plot(t, z_dot_seg, label=r"$\dot{z}$ [m/s]", color="orange")
+    ax2.set_ylabel(r"$\dot{z}$ [m/s]")
+
+    # collisions
     for c in collisions:
-        if c >= drop_idx:
-            x = c - drop_idx
-            plt.axvline(x=x, linestyle='--', alpha=0.5)
-            plt.plot(x, z[c], 'ro')
+        if c > drop_idx and c<=final_idx:
+            x = (c - drop_idx) * dt
+            ax1.axvline(x=x, linestyle='--', alpha=0.5)
+            ax1.plot(x, z[c], 'ro')
 
-    plt.xlabel("Time (frames)")
-    plt.ylabel("z / z_dot")
-    plt.title("Z dynamics")
-    plt.legend()
-    plt.grid(True)
-    plt.tight_layout()
+    # combined legend
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax2.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2, loc="upper right")
+
+    plt.title("Yoyo height and vertical velocity (Scenario 2, Trajectory 6)")    
     plt.show()
 
 
-def plot_all_measurements(data_dir, file_index=5):
-    """
-    Plot measurement from a single CSV file (by index) from a data directory.
-    """
+def plot_all_measurements(data_dir):
     z_list = load_csv_series(data_dir)
-    if file_index >= len(z_list):
-        raise IndexError("File index out of range")
-    plot_measurement(z_list[file_index])
+    dt = 1/120
+
+
+    plt.figure(figsize=(12,5))
+    z_list[5]=z_list[5]+0.12
+    for i, z in enumerate(z_list):
+        drop_idx = find_drop_region(z,5,0.005)
+        final_idx = get_final_index(z)
+
+        t = np.arange(final_idx - drop_idx) * dt
+
+        plt.plot(t, z[drop_idx:final_idx], alpha=0.8, label=f"Trajectory {i+1}")
+
+    plt.xlabel("Time [s]")
+    plt.ylabel("z [m]")
+    plt.title("All trajectories in Scenario 2")
+    plt.grid(True)
+
+    # legend jobb felső sarok
+    plt.legend(loc="upper right")
+
+    plt.tight_layout()
+    plt.show()
