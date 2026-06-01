@@ -80,11 +80,11 @@ R = 0.15
 
 
 
-process_std = 0.001
+process_std = 0.000
 process_mean=0
 
 
-J_e=1e-5
+J_e=2e-5
 J_mean=J
 
 alpha_e=1e-6

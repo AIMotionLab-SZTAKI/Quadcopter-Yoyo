@@ -88,9 +88,10 @@ class EKF:
 
     def plot_ekf_results(self, z):
         """Visualize EKF predictions vs measurements."""
+
         # Focus on the interesting drop region
-        self.L=compute_L(z)
-        self.h=compute_h(z)
+        self.L = compute_L(z)
+        self.h = compute_h(z)
         z = z[find_drop_region(z):get_final_index(z)]
 
         # Initialize state from first measurement
@@ -114,19 +115,35 @@ class EKF:
         z_pred_list = np.array(z_pred_list)
         z_dot_pred_list = np.array(z_dot_pred_list)
         z = np.array(meas_list)
+
+        # Measured velocity
         z_dot = compute_derivative(z)
 
-        # Plot EKF vs measured
-        t = np.arange(len(meas_list))
-        plt.figure(figsize=(12, 5))
-        plt.plot(t, z, label="Measured z", color="blue", linewidth=1)
-        plt.plot(t, z_dot, label="Measured z dot", color="orange", linewidth=1)
-        plt.plot(t, z_pred_list, label="EKF z_pred", color="red", linewidth=1.5)
-        plt.plot(t, z_dot_pred_list, label="EKF z_dot_pred", color="green", linestyle="--")
-        plt.xlabel("Sample index")
-        plt.ylabel("z / z_dot")
-        plt.title("EKF Step-by-Step State Estimation in Drop Region")
-        plt.legend()
-        plt.grid(True)
+        # Time axis (dt-based)
+        dt = getattr(self, "dt", 1.0)
+        t = np.arange(len(z)) * dt
+
+        # Plot
+        fig, ax1 = plt.subplots(figsize=(12, 5))
+
+        # Left axis: position
+        ax1.plot(t, z, label="Measured z", color="blue", linewidth=1)
+        ax1.plot(t, z_pred_list, label="EKF z_pred", color="red", linewidth=1.5)
+        ax1.set_xlabel("Time [s]")
+        ax1.set_ylabel("z [m]")
+        ax1.grid(True)
+
+        # Right axis: velocity
+        ax2 = ax1.twinx()
+        ax2.plot(t, z_dot, label="Measured z_dot", color="orange", linewidth=1)
+        ax2.plot(t, z_dot_pred_list, label="EKF z_dot_pred", color="green", linestyle="--")
+        ax2.set_ylabel("z_dot [m/s]")
+
+        # Combine legends
+        lines1, labels1 = ax1.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+        ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
+
+        plt.title("EKF State Estimation vs Measurements")
         plt.tight_layout()
         plt.show()

@@ -93,31 +93,15 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta):
         t[sync_indices],
         np.array(z_model)[sync_indices],
         marker="o",
-        label="Sync (model → EKF)"
     )
 
     plt.legend()
-    plt.title("Data Fit Validation")
+    plt.title("Closed Loop Data Fit Validation")
     plt.xlabel("Time [s]")
-    plt.ylabel("z")
+    plt.ylabel("z [m]")
     plt.grid()
 
-    # === Plot: error ===
-    plt.figure()
-    plt.plot(t, err, label="|z_model - z|")
-
-    plt.scatter(
-        t[sync_indices],
-        np.array(err)[sync_indices],
-        marker="o",
-        label="Sync points"
-    )
-
-    plt.title("Model vs Real Error")
-    plt.xlabel("Time [s]")
-    plt.ylabel("Error")
-    plt.legend()
-    plt.grid()
+   
 
     plt.show()
 
@@ -127,60 +111,82 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta):
 # =========================
 # 🔹 DATA FIT CHECKER
 # =========================
-def open_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
+def open_loop_validation(z_i, alpha, m, J, r0, beta):
     """
     Simulate the model in open-loop and compare to measured z_i.
     """
-    
+
+    # Sampling time (OptiTrack: 120 Hz)
+    dt = 1.0 / 120.0
+
     # Preprocess drop region
     drop_index = find_drop_region(z_i)
     final_index = get_final_index(z_i)
-    
+
     toggle = False
+
     z = z_i[drop_index:final_index]
     z_dot = compute_derivative(z)
+
     L = compute_L(z_i)
     h = compute_h(z_i)
 
-    # Initialize state from first measurement
+    # Time vector (THIS is what was missing)
+    t = np.arange(len(z)) * dt
+
+    # ---------------------------
+    # Initial state
+    # ---------------------------
     theta_0 = compute_theta(z[0], L, h, r0, alpha)
+
     z_dot_0 = z_dot[0]
-    theta_dot_0 = z_dot_0 / radius(compute_theta(z, L, h, r0, alpha), r0, alpha)[0]
-    x = np.array([theta_0, theta_dot_0])
+    r0_theta = radius(theta_0, r0, alpha)
 
-    # Storage for predictions
-    z_model, z_dot_model = [], []
+    theta_dot_0 = z_dot_0 / r0_theta
 
+    x = np.array([theta_0, theta_dot_0], dtype=float)
+
+    # Storage
+    z_model = []
+    z_dot_model = []
+
+    # ---------------------------
+    # Simulation loop
+    # ---------------------------
     for k in range(len(z)):
-        # Store model predictions
-        z_model.append(float(g(x, L, h, r0, alpha)))
-        z_dot_model.append(float(x[1] * radius(x[0], r0, alpha)))
-        
-        # Advance state using RK4 if not at last sample
+
+        theta, theta_dot = x
+
+        # Measurement prediction
+        z_pred = g(x, L, h, r0, alpha)
+        z_model.append(float(z_pred))
+
+        z_dot_model.append(float(theta_dot * radius(theta, r0, alpha)))
+
+        # State propagation
         if k < len(z) - 1:
             x_next = rk4_step(x, r0, alpha, m, J)
-            
-            # Handle collision logic
+
+            # Collision handling
             if impact(h, z_model[k], L) and toggle:
                 toggle = False
-                beta = beta_model(x_next[1], beta_m, beta_b)
                 x_next[1] = -x_next[1] * beta
+
             elif not impact(h, z_model[k], L):
                 toggle = True
-            
-            x = np.array(x_next).flatten()
 
-    # Plot measured vs model
+            x = np.asarray(x_next, dtype=float).flatten()
+
+    # ---------------------------
+    # Plot (NOW time is used)
+    # ---------------------------
     plt.figure()
-    plt.plot(z, label="Measured z")
-    plt.plot(z_model, "--", label="Model z")
-    # Optional: velocities
-    # plt.plot(z_dot, label="Measured z_dot")
-    # plt.plot(z_dot_model, "--", label="Model z_dot")
+    plt.plot(t, z, label="Measured z")
+    plt.plot(t, z_model, "--", label="Model z")
     plt.legend()
-    plt.title("Data Fit Validation")
-    plt.xlabel("Sample index")
-    plt.ylabel("z / z_dot")
+    plt.title("Open Loop Data Fit Validation")
+    plt.xlabel("Time [s]")
+    plt.ylabel("z [m]")
     plt.grid()
     plt.show()
 
@@ -190,7 +196,7 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta_m, beta_b):
 # =========================
 def fit_parameters(Z_list):
     """
-    Fit model parameters alpha, J, beta_m, beta_b to multiple measured signals.
+    Fit model parameters alpha, J, beta to multiple measured signals.
     
     Returns optimized parameters.
     """

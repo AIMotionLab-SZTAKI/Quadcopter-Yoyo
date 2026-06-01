@@ -260,23 +260,46 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     yoyo_sim   =yoyo_height(theta_sim,h_sim)
 
     fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
-    fig.suptitle("Robust MPC: Model vs Simulation", fontsize=16)
+    fig.suptitle("Robustness Test", fontsize=16)
 
   
 
-    # --- Angular dynamics ---
-    axs[0].plot(tgrid_model, theta_model, '--', label="Model angle")
-    axs[0].plot(tgrid_model, theta_dot_model, '--', label="Model angular velocity")
-    axs[0].plot(tgrid_sim, theta_sim, '-', label="Simulated angle")
-    axs[0].plot(tgrid_sim, theta_dot_sim, '-', label="Simulated angular velocity")
-    axs[0].set_title("Yoyo angular dynamics")
-    axs[0].legend()
+   # --- Angular dynamics ---
+    ax1 = axs[0]
+
+    # Colors
+    color_theta = "tab:blue"
+    color_theta_dot = "tab:orange"
+
+    # Left y-axis: angular velocity
+    ax1.plot(tgrid_model, theta_dot_model, '--', color=color_theta_dot,
+            label="Controller angular velocity")
+    ax1.plot(tgrid_sim, theta_dot_sim, '-', color=color_theta_dot,
+            label="Real angular velocity")
+    ax1.set_ylabel(r'$\dot{\theta}\,[\mathrm{rad/s}]$')
+
+    # Right y-axis: angle
+    ax2 = ax1.twinx()
+    ax2.plot(tgrid_model, theta_model, '--', color=color_theta,
+            label="Controller angle")
+    ax2.plot(tgrid_sim, theta_sim, '-', color=color_theta,
+            label="Real angle")
+    ax2.set_ylabel(r'$\theta\,[\mathrm{rad}]$')
+
+    ax1.set_title("Yoyo angular dynamics")
+
+    # Combined legend
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax2.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2,
+           loc="center left", bbox_to_anchor=(1.05, 1))
 
     # --- Yoyo height dynamics ---
     axs[1].plot(tgrid_model, yoyo_model, '--', label="Model yoyo height")
     axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Simulated yoyo height")
     axs[1].set_title("Yoyo height comparison")
-    axs[1].legend()
+    axs[1].set_ylabel(r'$z\,[\mathrm{m}]$')
+    axs[1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
 
     ''''
     axs[2].plot(tgrid_model, h_model, '--', label="Model drone height")
@@ -290,7 +313,8 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     axs[2].step(tgrid_sim[:len(simU_cat)], simU_cat, where="post", label="Control input")
     axs[2].set_title("Control input")
     axs[2].set_xlabel("Time [s]")
-    axs[2].legend()
+    axs[2].set_ylabel(r'$u\,[\mathrm{m/s^2}]$')
+    axs[2].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
 
     # --- Draw MPC cycle boundaries ---
     for ax in axs:
