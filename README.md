@@ -41,3 +41,34 @@ Clone the repository into the `AiMotionLab-Virtual/scripts` directory:
 ```bash
 cd path/to/AiMotionLab-Virtual/scripts
 git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
+Quadcopter-Yoyo/
+│
+├── trajectory_optimization/        # MPC-based control and trajectory generation
+│   ├── drone_yoyo_model/           # Dynamic model of the quadcopter–yo-yo system
+│   ├── controller_CasAdi.py        # CasADi-based MPC implementation
+│   ├── controller_Acados.py        # ACADOS-based MPC implementation
+│   └── controller.py               # Unified controller interface
+│
+├── identification/                 # System identification pipeline
+│   ├── collect_data.py             # Experimental data collection
+│   ├── preprocess_data.py          # Data cleaning and preprocessing
+│   ├── dynamics.py                 # Parametric system model
+│   └── model_fitting.py            # Parameter estimation and fitting
+│
+├── state_estimation/               # State estimation methods
+│   └── kalman_filter.py            # Kalman filter implementation
+│
+├── measurements/                   # Experimental datasets
+│   ├── data/                       # Raw measurements
+│   ├── archived/                   # Archived experiments
+│   ├── plots/                     # Visualization outputs
+│   └── betas/                     # Identified parameters
+│
+├── utils/                          # Shared utilities
+│   ├── parameters.py              # Global configuration parameters
+│   ├── support.py                 # Helper functions
+│   ├── datavisualize.py           # Plotting utilities
+│   └── processing_times_visualize.py  # Performance analysis tools
+│
+├── load_scene.py                  # MuJoCo simulation launcher
+└── test_site.py                   # Standalone trajectory optimization test
