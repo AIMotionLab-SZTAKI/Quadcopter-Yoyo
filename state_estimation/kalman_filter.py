@@ -135,7 +135,7 @@ class EKF:
 
         # Right axis: velocity
         ax2 = ax1.twinx()
-        ax2.plot(t, z_dot, label="Measured z_dot", color="orange", linewidth=1)
+        ax2.plot(t, z_dot, label="Numerically differentiated z_dot", color="orange", linewidth=1)
         ax2.plot(t, z_dot_pred_list, label="EKF z_dot_pred", color="green", linestyle="--")
         ax2.set_ylabel("z_dot [m/s]")
 

@@ -295,8 +295,8 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
            loc="center left", bbox_to_anchor=(1.05, 1))
 
     # --- Yoyo height dynamics ---
-    axs[1].plot(tgrid_model, yoyo_model, '--', label="Model yoyo height")
-    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Simulated yoyo height")
+    axs[1].plot(tgrid_model, yoyo_model, '--', label="Controller yoyo height")
+    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Real yoyo height")
     axs[1].set_title("Yoyo height comparison")
     axs[1].set_ylabel(r'$z\,[\mathrm{m}]$')
     axs[1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))

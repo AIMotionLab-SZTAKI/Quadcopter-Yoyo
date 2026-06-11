@@ -96,7 +96,7 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta):
     )
 
     plt.legend()
-    plt.title("Closed Loop Data Fit Validation")
+    plt.title("Short-horizon Data Fit Validation")
     plt.xlabel("Time [s]")
     plt.ylabel("z [m]")
     plt.grid()
@@ -184,7 +184,7 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta):
     plt.plot(t, z, label="Measured z")
     plt.plot(t, z_model, "--", label="Model z")
     plt.legend()
-    plt.title("Open Loop Data Fit Validation")
+    plt.title("Long-horizon Data Fit Validation")
     plt.xlabel("Time [s]")
     plt.ylabel("z [m]")
     plt.grid()
