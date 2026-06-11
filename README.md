@@ -6,6 +6,23 @@ This repository contains the source code developed for the project **Control Des
 
 The project includes trajectory optimization for a quadcopter–yo-yo system, system identification of the yo-yo model based on real measurement data, state estimation using Kalman filtering, robustness analysis of the trajectory optimization framework, design and fabrication of the yo-yo release mechanism, as well as simulation and validation within the AiMotionLab-Virtual environment.
 
+![Yo-Yo Drone Demo](yoyo_drone.gif)
+
+
+##Documentation
+Documentation related to the project can be found in the `Documentations` folder:
+
+- **Documentation 1**: Control design and trajectory optimization framework
+- **Documentation 2**: System identification, state estimation, robustness tests, and release mechanism design
+
+
+
+## Installation
+
+### Prerequisites
+
+This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS. The recommended setup is to clone ACADOS inside the AiMotionLab-Virtual directory for seamless integration. For the ideiticiation we used the libmoitoncatpure repostory for skae oft he markekr locmotion.
+
 For system identification and data collection, we extended the OptiTrack/libmotioncapture Python bindings to access individual marker and rigid body data directly from Python.
 
 The modification was made in the following file: /PATH_TO_LIBMOITONCAPTURE/libmotioncapture/src/python_bindings.cpp.
@@ -22,19 +39,13 @@ py::class_<MotionCapture>(m, "MotionCapture")
 This modification is required for the data acquisition pipeline implemented in:
 identification/collect_data.py.
 
-Documentation related to the project can be found in the `Documentations` folder. Documentation 1 describes the control design and trajectory optimization framework, while Documentation 2 presents the system identification procedure, state estimation methods, robustness tests, and the design of the release mechanism.
-
-![Yo-Yo Drone Demo](yoyo_drone.gif)
-
-## Installation
-
-### Prerequisites
-
-This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS. The recommended setup is to clone ACADOS inside the AiMotionLab-Virtual directory for seamless integration. For the ideiticiation we used the libmoitoncatpure repostory for skae oft he markekr locmotion.
 
 AiMotionLab-Virtual can be found here: https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual  
 ACADOS can be found here: https://github.com/acados/acados
-libmotioncapture can be faoun here: https://github.com/IMRCLab/libmotioncapture
+libmotioncapture can be found here: https://github.com/IMRCLab/libmotioncapture
+
+
+
 ### Clone the repository
 
 To set up the project, clone it into the scripts directory of AiMotionLab-Virtual:
@@ -103,6 +114,9 @@ This repository relies heavily on the **AiMotionLab-Virtual** framework. Before 
 
 - ACADOS:
   https://github.com/acados/acados
+
+- libmotioncapture:
+  https://github.com/IMRCLab/libmotioncapture
 
 > It is strongly recommended to clone ACADOS inside the `AiMotionLab-Virtual` directory for seamless integration.
 
