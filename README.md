@@ -1,66 +1,43 @@
-### Control Design for Yoyo Playing with Quadcopters
+# Control Design for Yo-Yo Manipulation with a Quadcopter
 
-### Premise
-This GitHub repository contains the source code for the **Control Design for Yoyo Playing with Quadcopters**,  
-which implements a trajectory optimization planner.  
+## Overview
 
-The documentation for this work can be found in **Yoyo-drone.pdf**.
+This repository contains the source code developed for the project **Control Design for Yo-Yo Manipulation with a Quadcopter**.
 
-![Yoyo drone demo](yoyo_drone.gif)
+The project includes:
 
+- Trajectory optimization for a quadcopter–yo-yo system
+- System identification of the yo-yo model based on real measurement data
+- State estimation using Kalman filtering
+- Robustness analysis of the trajectory optimization framework
+- Design and fabrication of the yo-yo release mechanism
+- Simulation and validation within the AiMotionLab-Virtual environment
 
-### Installation
+Documentation related to the project can be found in the `Documentations` folder:
 
-#### Step 0: Prerequisites
+- **Documentation 1** describes the control design and trajectory optimization framework.
+- **Documentation 2** presents the system identification procedure, state estimation methods, robustness tests, and the design of the release mechanism.
 
-This repository heavily relies on the **AiMotionLab-Virtual** repository. Before proceeding, make sure it is properly set up:
+![Yo-Yo Drone Demo](yoyo_drone.gif)
 
-* AiMotionLab-Virtual GitHub repository: [https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual](https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual)
-* **ACADOS** framework: [https://github.com/acados/acados](https://github.com/acados/acados)
+## Installation
 
-  > It is strongly recommended to clone ACADOS **inside** the `AiMotionLab-Virtual` directory for correct integration.
+### Step 0: Prerequisites
 
-#### Step 1: Clone This Repository
+This repository relies heavily on the **AiMotionLab-Virtual** framework. Before proceeding, make sure the following dependencies are properly installed:
 
-Clone this repository inside the `AiMotionLab-Virtual/scripts` folder:
+- AiMotionLab-Virtual:
+  https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual
+
+- ACADOS:
+  https://github.com/acados/acados
+
+> It is strongly recommended to clone ACADOS inside the `AiMotionLab-Virtual` directory for seamless integration.
+
+### Step 1: Clone This Repository
+
+Clone the repository into the `AiMotionLab-Virtual/scripts` directory:
 
 ```bash
 cd path/to/AiMotionLab-Virtual/scripts
 git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
-```
-
-#### Step 2: Create Virtual Environment
-
-Create a Python virtual environment for convenient dependency management:
-
-```bash
-cd Quadcopter-Yoyo
-python3 -m venv venv
-source venv/bin/activate
-```
-After that, install the dependencies listed in `requirements.txt`. Make sure that **ACADOS** and **AiMotionLab-Virtual** are already installed, as described in **Step 0**.
-
-### Usage
-
-The repository has the following structure:
-
-```
-project_root/
-├── MPC_Casadi/            # CasADi-based controller implementation
-│   └── controller_CasAdi.py
-├── MPC_Acados/            # ACADOS-based controller implementation
-│   └── controller_Acados.py
-├── utils/                 # Helper and visualization functions, and parameters
-│   ├── parameters.py
-│   ├── support.py
-│   ├── datavisualize.py
-│   └── processing_times_visualize.py
-├── drone_yoyo_model/      # Drone-yoyo model
-│   └── yoyo_bumblebee_MPC.py
-├── controller.py
-├── load_scene.py
-└── test_site.py
-```
-- **test_site.py**: This file allows testing the trajectory optimization algorithm standalone (without MuJoCo simulation).  
-- **load_scene.py**: This file loads the drone model into the MuJoCo simulation and applies the trajectory optimization.  
-- **utils/**: This folder contains all support functions, visualization tools, and parameters.
