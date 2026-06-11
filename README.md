@@ -9,7 +9,7 @@ The project includes trajectory optimization for a quadcopter–yo-yo system, sy
 ![Yo-Yo Drone Demo](yoyo_drone.gif)
 
 
-##Documentation
+## Documentation
 Documentation related to the project can be found in the `Documentations` folder:
 
 - **Documentation 1**: Control design and trajectory optimization framework
