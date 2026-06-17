@@ -1,12 +1,12 @@
-# Control Design for Yo-Yo Manipulation with a Quadcopter
+# Control Design for Yoyo Manipulation with a Quadcopter
 
 ## Overview
 
-This repository contains the source code developed for the project **Control Design for Yo-Yo Manipulation with a Quadcopter**.
+This repository contains the source code developed for the project **Control Design for yoyo Manipulation with a Quadcopter**.
 
-The project includes trajectory optimization for a quadcopter–yo-yo system, system identification of the yo-yo model based on real measurement data, state estimation using Kalman filtering, robustness analysis of the trajectory optimization framework, design and fabrication of the yo-yo release mechanism, as well as simulation and validation within the AiMotionLab-Virtual environment.
+The project includes trajectory optimization for a quadcopter–yoyo system, system identification of the yoyo model based on real measurement data, state estimation using Kalman filtering, robustness analysis of the trajectory optimization framework, design and fabrication of the yoyo release mechanism, as well as simulation and validation within the AiMotionLab-Virtual environment.
 
-![Yo-Yo Drone Demo](yoyo_drone.gif)
+![Yoyo Drone Demo](yoyo_drone.gif)
 
 
 ## Documentation
@@ -40,10 +40,6 @@ This modification is required for the data acquisition pipeline implemented in:
 identification/collect_data.py.
 
 
-AiMotionLab-Virtual can be found here: https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual  
-ACADOS can be found here: https://github.com/acados/acados
-libmotioncapture can be found here: https://github.com/IMRCLab/libmotioncapture
-
 
 
 ### Clone the repository
@@ -60,7 +56,7 @@ The repository is organized as follows:
 Quadcopter-Yoyo/
 
 ├── trajectory_optimization/        MPC-based control and trajectory generation  
-│   ├── drone_yoyo_model/           Dynamic model of the quadcopter–yo-yo system  
+│   ├── drone_yoyo_model/           Dynamic model of the quadcopter–yoyo system  
 │   ├── controller_CasAdi.py        CasADi-based MPC implementation  
 │   ├── controller_Acados.py        ACADOS-based MPC implementation  
 │   └── controller.py               Unified controller interface  
