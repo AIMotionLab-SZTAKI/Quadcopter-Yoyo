@@ -1,0 +1,69 @@
+# in addition to other scripts, this one needs the following packages to be installed:
+# pyusb (version 1.2.1), libusb, libusb-package, pynput
+
+import time
+from pynput import keyboard
+from crazyradio import Crazyradio
+from utils import VerticalTrajectory, RadioStreamer
+
+exit_flag = False
+
+def on_press(key):
+    global exit_flag
+    try:
+        # Check if the spacebar is pressed
+        if key == keyboard.Key.space:
+            print("Spacebar pressed. Entering emergency landing...")
+            exit_flag = True
+            return False  # Stop the listener
+    except Exception as e:
+        print(f"Error: {e}")
+
+
+if __name__ == "__main__":
+    streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+
+    # Keyboard listener for emergency landing / shutoff
+    listener = keyboard.Listener(on_press=on_press)
+    listener.start()
+
+    time.sleep(0.5)
+
+    trajectory = VerticalTrajectory(
+        duration=15.0,        # total flight time [s]
+        takeoff_duration=3.0,
+        landing_duration=3.0,
+        hover_height=0.7,     # meters
+    )
+
+    # trajectory.plot()
+    # exit()
+
+    streaming_dt = 0.02
+    start_time = time.time()
+    next_time = time.time()
+    cur_time = start_time
+
+    while cur_time - start_time < trajectory.duration:
+        setpoint = trajectory.evaluate(cur_time - start_time)
+        streamer.send(setpoint)
+
+        next_time += streaming_dt
+        cur_time = time.time()
+        sleep_time = next_time - cur_time
+        if sleep_time > 0:
+            time.sleep(sleep_time)
+        else:
+            print("Could not be evaluated in real-time")
+            next_time += streaming_dt # hopefully this way we can get back to schedule
+
+        # Check if the spacebar is pressed
+        if exit_flag:
+            for _ in range(int(3 / streaming_dt)):  # Send zero setpoint for 3 seconds
+                streamer.send([0.0, 0.0, 0.0, 1.0])
+                time.sleep(streaming_dt)
+            break  # Exit the main loop
+
+    streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
+    time.sleep(0.5)
+
