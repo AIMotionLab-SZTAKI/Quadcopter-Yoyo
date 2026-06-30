@@ -26,7 +26,7 @@ theta_min=-100
 theta_0=theta_max-16
 
 # === Initial values ===
-x0_val = np.array([theta_0, 0, 1., 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
+x0_val = np.array([theta_0, 0, 1, 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
 x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipopt solver)
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
@@ -36,7 +36,7 @@ h_ref = 1
 h_dot_ref = 0.0
 h_tolarance = 0.1
 
-max_computing_time = 0.1     # Max time per ACADOS solve (seconds)
+max_computing_time = 0.5     # Max time per ACADOS solve (seconds)
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])
 # === Parameter dictionary for the Controller class ===
 params = {

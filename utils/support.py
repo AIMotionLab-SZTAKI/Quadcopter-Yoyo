@@ -234,6 +234,7 @@ def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casa
     plt.show()
 
 
+
 def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     """
     Visualize ACADOS model vs robust simulation trajectories and control inputs.
@@ -372,7 +373,7 @@ def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, dt_target=0.001)
 
     time_old = np.linspace(0, T_old, N_old)
     time_old_ddot = np.linspace(0, T_old, max(1, N_old-1))
-
+   
     # Old segment splines
     s_1_old = CubicSpline(time_old, h_opt[:N_old], extrapolate=True)
     s_2_old = CubicSpline(time_old, h_dot_opt[:N_old], extrapolate=True)

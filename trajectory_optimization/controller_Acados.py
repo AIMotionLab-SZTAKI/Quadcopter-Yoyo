@@ -224,18 +224,20 @@ class Controller_Acados(Controller):
 
         h_opt = simX[:, 2]
         h_dot_opt = simX[:, 3]
-
+        dt_target=0.001
         h_i, h_dot_i, h_ddot_i = interpolation(
-            h_opt,
-            h_dot_opt,
-            simU_opt,
-            dt_opt,
-            self.dt_old_param,
-        )
+                h_opt,
+                h_dot_opt,
+                simU_opt,
+                dt_opt,
+                self.dt_old_param,
+                dt_target
+            )
 
         self.dt_old_param = dt_opt
         self.u_old_param = np.squeeze(simU_opt)
         return [h_i, h_dot_i, h_ddot_i]
+   
     def reset(self):
         """
         Reset the controller state (e.g., after an impact).
