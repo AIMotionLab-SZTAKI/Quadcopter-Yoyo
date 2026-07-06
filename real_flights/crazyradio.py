@@ -29,7 +29,9 @@ import logging
 import os
 import platform
 
-import libusb_package
+import usb.core
+import usb.util
+
 import usb
 import usb.core
 

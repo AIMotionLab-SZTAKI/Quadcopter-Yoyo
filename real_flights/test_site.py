@@ -1,14 +1,19 @@
 
 import time
-from pynput import keyboard
-from crazyradio import Crazyradio
-from flight_utils import HoverTrajectory, SinusoidalTrajectory, RadioStreamer, OptiTrackReceiver,OCPYoyoTrajectory
+import sys
+import os
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.append(PROJECT_ROOT)
+#from crazyradio import Crazyradio
+from trajectories import Orchestrator
 import numpy as np
-trajectory = OCPYoyoTrajectory(
-        num_periods=3,    
-)
-for _ in range(trajectory.num_periods):
-    if _<2:
-        trajectory.eval_one_segment(x0= np.array([0, 80, 1, 0, 0.001]))
-    else:
-        trajectory.eval_one_segment(x0= np.array([0, 80, 0.9, 0, 0.001]))
+import sys
+import os
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.append(PROJECT_ROOT)
+
+orchestrator=Orchestrator(takeoff_duration=5, hover_duration=5, landing_duration=5, hover_height=1, num_periods=3)
+for _ in range(5):
+    orchestrator.run()
