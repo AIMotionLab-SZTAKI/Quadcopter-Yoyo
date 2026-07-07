@@ -1,5 +1,5 @@
 import casadi as ca
-from utils.support import visualize_results, disassemble, interpolation, rk4_step
+from utils.support import visualize_results, disassemble, interpolation, rk4_step_CasADi
 from trajectory_optimization.controller import Controller
 import numpy as np
 from utils.parameters import *
@@ -18,7 +18,7 @@ class Controller_CasAdi(Controller):
         """
         super().__init__(x0_val, N, params)
         self.x0_init = x0_init                  # Initial guess for the NLP solver
-        self.multiple_rk4_steps = rk4_step      # RK4 integration function
+        self.multiple_rk4_steps = rk4_step_CasADi      # RK4 integration function
         self.dt_old_param = 1000                # Previously optimized time step
         self.u_old_param = np.zeros(N)          # Previously optimized control inputs
 

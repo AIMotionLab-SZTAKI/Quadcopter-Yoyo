@@ -38,7 +38,7 @@ from utils.parameters import dt_optitrack as dt
 # ================================================================
 
 # --- 3A: Load measurement CSV series ---
-#z = load_csv_series(measurments)
+z = load_csv_series(measurments)
 #Z_list = [z[0], z[1], z[2], z[3], z[4]]
 
 
@@ -50,12 +50,13 @@ from utils.parameters import dt_optitrack as dt
 #alpha, m, J, r0, beta = fit_parameters(Z_list)
 
 # --- 4B: Compute L and h from measurement ---
-#L = compute_L(z[5])
-#h = compute_h(z[5])
+L = compute_L(z[5])
+h = compute_h(z[5])
 
 # --- 4C: EKF estimation ---
-#f = EKF(r0, alpha, m, J, L, h, dt, beta)
-#f.plot_ekf_results(z[5])
+h_meas=np.ones(len(z[5]))*h
+f = EKF(r0, alpha, m, J, L, dt, beta)
+f.plot_ekf_results(z[5],h_meas)
 
 
 # ================================================================
@@ -63,7 +64,7 @@ from utils.parameters import dt_optitrack as dt
 # ================================================================
 
 # --- 5A: Load beta statistics ---
-stats, betas, types = get_betas("/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas")
+stats, betas, types = get_betas("./mesurments/betas")
 
 
 # ================================================================
