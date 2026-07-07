@@ -4,146 +4,296 @@ import casadi as ca
 from utils.parameters import dt_optitrack as dt
 from identification.dynamics import *
 from identification.preprocess_data import (
-    compute_L, compute_h, get_collision_indices,
-    compute_derivative, find_drop_region, average_z_dot,
+    compute_L, compute_h,
+    compute_derivative, find_drop_region,
     get_final_index
 )
-
 class EKF:
-    def __init__(self, r0, alpha, m, J, L, h, dt, beta):
-        # Model parameters
+    def __init__(self, r0, alpha, m, J, L, dt, beta ,x0=np.array([0.0, 100.0 , 1.213, 0])):
+        """
+        Extended Kalman Filter for a nonlinear 4‑state system:
+        x = [theta, theta_dot, h, h_dot]
+
+        theta      – angular position of the spiral
+        theta_dot  – angular velocity
+        h          – vertical position of the drone
+        h_dot      – vertical velocity of the drone
+
+        The EKF estimates these states using:
+        - nonlinear dynamics f(x, u)
+        - nonlinear measurement model g(x)
+        - Jacobians F(x,u) and H(x)
+
+        Parameters:
+        r0, alpha  – geometric parameters of the spiral
+        m, J       – mass and inertia parameters
+        L          – reference length (collision threshold)
+        dt         – sampling time
+        beta       – restitution coefficient for impacts
+        x0         – initial state vector
+        """
+
+        # Store model parameters
         self.r0 = r0
         self.alpha = alpha
         self.m = m
         self.J = J
         self.L = L
-        self.h = h
         self.dt = dt
-        self.beta = beta  # Coefficient of restitution for impact
-        self.toggle = True  # Toggle for impact/reset logic
+        self.beta = beta
 
-        # Casadi functions for Jacobians
+        # Toggle used to ensure impact reset happens only once per collision
+        self.toggle = True
+
+        # Initial state vector
+        self.x = x0
+        self.h = self.x[2]  # store h for impact detection
+
+        # Build Casadi Jacobian functions for F(x,u) and H(x)
+        # These are symbolic functions that compute Jacobians efficiently at runtime.
         self.F_ca = self.create_F_function()
         self.H_ca = self.create_H_function()
+
+        # Innovation vector (for debugging)
         self.y = 0
 
-        # State vector and covariance
-        self.x = np.array([0.0, 100.0])  # [theta, theta_dot]
-        self.P = np.eye(2) * 0.1         # State covariance
-        self.Q = np.eye(2) * 1e-5        # Process noise covariance
-        self.R = np.array([[1e-6]])      # Measurement noise covariance
-        self.I = np.eye(2)
+        # Initial state covariance matrix P
+        # This encodes how uncertain the filter is about each state.
+        # Larger values → EKF trusts measurements more.
+        # Smaller values → EKF trusts its model more.
+        self.P = np.diag([
+            1e-6,   # theta uncertainty (small)
+            1e-8,   # theta_dot uncertainty (small)
+            1e-5,   # h uncertainty (slightly larger)
+            1e-2    # h_dot uncertainty
+        ])
+
+        # Process noise covariance Q
+        # This encodes how uncertain the dynamics model is.
+        # Larger Q → EKF allows states to change more freely.
+        self.Q = np.diag([
+            1e-5,   # theta process noise
+            1e-5,   # theta_dot process noise
+            1e-9,   # h process noise (very small)
+            1e-9    # h_dot process noise (very small)
+        ])
+
+        # Measurement noise covariance R
+        # Two measurements: z and h
+        self.R = np.diag([1e-6, 1e-6])
+
+        # Identity matrix for covariance update
+        self.I = np.eye(4)
+
 
     def reset(self):
-        """Reset the velocity during impact and optionally inflate covariance."""
+        """
+        Impact reset logic:
+        When the spiral hits the top (collision), the angular velocity theta_dot
+        is reversed and scaled by the restitution coefficient beta.
+
+        Only theta_dot is reset; theta, h, and h_dot remain unchanged.
+
+        After the reset, P is inflated to reflect increased uncertainty.
+        """
         theta_dot = -self.x[1] * self.beta
-        self.x[1] = theta_dot  # Only reset the velocity
-        self.P *= 1.5           # Inflate covariance after impact
+        self.x[1] = theta_dot
+        self.P *= 1.1
+
+
     def create_F_function(self):
-        """Create system Jacobian F(x) using Casadi."""
-        x_sym = ca.SX.sym('x', 2)
-        x_next = rk4_step(x_sym, self.r0, self.alpha, self.m, self.J, self.dt)
+        """
+        Create Casadi function for computing the Jacobian F(x,u) = ∂f/∂x.
+
+        IMPORTANT:
+        F depends on both x and u, because the dynamics f(x,u) include u.
+        Therefore F must be recomputed at every step with the current input u.
+        """
+        x_sym = ca.SX.sym('x', 4)
+        u_sym = ca.SX.sym('u', 1)
+
+        # Nonlinear dynamics
+        x_next = rk4_step(x_sym, self.r0, self.alpha, self.m, self.J, u_sym)
+
+        # Jacobian wrt state x
         F_expr = ca.jacobian(x_next, x_sym)
-        return ca.Function('F_ca', [x_sym], [F_expr])
+
+        return ca.Function('F_ca', [x_sym, u_sym], [F_expr])
+
 
     def create_H_function(self):
-        """Create measurement Jacobian H(x) using Casadi."""
-        x_sym = ca.SX.sym('x', 2)
-        z_pred = g(x_sym, self.L, self.h, self.r0, self.alpha)
+        """
+        Create Casadi function for computing the measurement Jacobian H(x) = ∂g/∂x.
+
+        Measurement model g(x) returns:
+        - z_pred = h - L + r0*theta + 0.5*alpha*theta^2
+        - h_pred = h
+
+        H does NOT depend on u, only on x.
+        """
+        x_sym = ca.SX.sym('x', 4)
+        z_pred = g(x_sym, self.L, self.r0, self.alpha)
         H_expr = ca.jacobian(z_pred, x_sym)
         return ca.Function('H_ca', [x_sym], [H_expr])
 
-    def predict(self):
-        """EKF prediction step: propagate state and covariance."""
-        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, self.dt)).flatten()
-        F = np.array(self.F_ca(self.x))
+
+    def predict(self, u):
+        """
+        EKF prediction step:
+        - propagate state using nonlinear dynamics f(x,u)
+        - propagate covariance using linearized dynamics F(x,u)
+
+        x_k+1 = f(x_k, u_k)
+        P_k+1 = F_k P_k F_k^T + Q
+        """
+        # Nonlinear state propagation
+        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u)).flatten()
+
+        # Linearization at current state and input
+        F = np.array(self.F_ca(self.x, u))
+
+        # Covariance propagation
         self.P = F @ self.P @ F.T + self.Q
 
 
+    def update(self, z_measurement, h_measurement):
+        """
+        EKF update step:
+        - compute predicted measurement g(x)
+        - compute innovation y = z_meas - z_pred
+        - compute Kalman gain K
+        - update state and covariance
 
-    def update(self, z_meas):
-        """EKF update step using measurement z_meas."""
-        z_pred = float(g(self.x, self.L, self.h, self.r0, self.alpha))
-        self.y = np.array([z_meas - z_pred])
+        Measurements:
+        z_meas – spiral vertical position
+        h_meas – drone vertical position
+        """
+        # Predicted measurement
+        pred = g(self.x, self.L, self.r0, self.alpha)
+        z_pred = float(pred[0])
+        h_pred = float(pred[1])
+
+        # Innovation vector
+        self.y = np.array([
+            z_measurement - z_pred,
+            h_measurement - h_pred
+        ])
+
+        # Measurement Jacobian
         H = np.array(self.H_ca(self.x))
+
+        # Innovation covariance
         S = H @ self.P @ H.T + self.R
-        K = self.P @ H.T @ np.linalg.inv(S)  # Kalman gain
-        
-        # Check for impact and apply reset logic
+
+        # Kalman gain
+        K = self.P @ H.T @ np.linalg.inv(S)
+
+        # Impact detection and reset
         if impact(self.h, z_pred, self.L) and self.toggle:
             self.reset()
             self.toggle = False
         elif not impact(self.h, z_pred, self.L):
             self.toggle = True
 
-        # Standard EKF update
-        self.x = self.x + (K @ self.y).flatten()
+        # State update
+        self.x = self.x + (K @ self.y)
+
+        # Covariance update
         self.P = (self.I - K @ H) @ self.P
 
-    def step(self, measurement):
-        """One EKF iteration: predict + update."""
-        self.predict()
-        self.update(measurement)
+
+    def step(self, z_measurement, h_measurement, u):
+        """
+        One full EKF iteration:
+        - prediction using input u
+        - update using measurements z and h
+        """
+        self.predict(u)
+        self.update(z_measurement, h_measurement)
         return self.x.copy()
-
-    def plot_ekf_results(self, z):
-        """Visualize EKF predictions vs measurements."""
-
+    def plot_ekf_results(self, z, h_meas):
+        """
+        Visualize EKF predictions vs measurements.
+        z: measured spiral position
+        h_meas: measured drone height (same length as z)
+        """
         # Focus on the interesting drop region
         self.L = compute_L(z)
         self.h = compute_h(z)
-        z = z[find_drop_region(z):get_final_index(z)]
 
-        # Initialize state from first measurement
+        # Cut region
+        start = find_drop_region(z)
+        end = get_final_index(z)
+
+        z = z[start:end]
+        h_meas = h_meas[start:end]
+
+        # Initial state
         theta0 = compute_theta(z[0], self.L, self.h, self.r0, self.alpha)
         theta_dot0 = 0.0
-        self.x = np.array([theta0, theta_dot0])
+        h0 = h_meas[0]
+        h_dot0 = 0.0
 
-        # Store predictions and measurements
-        z_pred_list, z_dot_pred_list, meas_list = [], [], []
+        self.x = np.array([theta0, theta_dot0, h0, h_dot0])
 
-        for meas in z:
-            x_est = self.step(meas)
-            z_pred = g(x_est, self.L, self.h, self.r0, self.alpha)
+        # Storage
+        z_pred_list = []
+        h_pred_list = []
+        z_dot_pred_list = []
+        z_meas_list = []
+        h_meas_list = []
+
+        # EKF loop
+        for k in range(len(z)):
+            x_est = self.step(z[k], h_meas[k], 0)
+
+            # Predicted measurement (2D)
+            pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
+            z_pred = pred_vec[0]
+            h_pred = pred_vec[1]
+
+            # Predicted z_dot
             z_dot_pred = x_est[1] * radius(x_est[0], self.r0, self.alpha)
 
-            z_pred_list.append(float(z_pred))
-            z_dot_pred_list.append(float(z_dot_pred))
-            meas_list.append(float(meas))
+            # Store
+            z_pred_list.append(z_pred)
+            h_pred_list.append(h_pred)
+            z_dot_pred_list.append(z_dot_pred)
+            z_meas_list.append(z[k])
+            h_meas_list.append(h_meas[k])
 
-        # Convert lists to numpy arrays
+        # Convert to arrays
         z_pred_list = np.array(z_pred_list)
+        h_pred_list = np.array(h_pred_list)
         z_dot_pred_list = np.array(z_dot_pred_list)
-        z = np.array(meas_list)
+        z_meas_list = np.array(z_meas_list)
+        h_meas_list = np.array(h_meas_list)
 
-        # Measured velocity
-        z_dot = compute_derivative(z)
+        # Measured z velocity
+        z_dot_meas = compute_derivative(z_meas_list)
 
-        # Time axis (dt-based)
-        dt = getattr(self, "dt", 1.0)
-        t = np.arange(len(z)) * dt
+        # Time axis
+        t = np.arange(len(z_meas_list)) * self.dt
 
         # Plot
-        fig, ax1 = plt.subplots(figsize=(12, 5))
+        fig, ax = plt.subplots(2, 1, figsize=(12, 8))
 
-        # Left axis: position
-        ax1.plot(t, z, label="Measured z", color="blue", linewidth=1)
-        ax1.plot(t, z_pred_list, label="EKF z_pred", color="red", linewidth=1.5)
-        ax1.set_xlabel("Time [s]")
-        ax1.set_ylabel("z [m]")
-        ax1.grid(True)
+        # --- Position plot ---
+        ax[0].plot(t, z_meas_list, label="Measured z", color="blue")
+        ax[0].plot(t, z_pred_list, label="EKF z_pred", color="red")
+        ax[0].plot(t, h_meas_list, label="Measured h", color="green")
+        ax[0].plot(t, h_pred_list, label="EKF h_pred", color="orange")
+        ax[0].set_ylabel("Position [m]")
+        ax[0].grid(True)
+        ax[0].legend()
 
-        # Right axis: velocity
-        ax2 = ax1.twinx()
-        ax2.plot(t, z_dot, label="Numerically differentiated z_dot", color="orange", linewidth=1)
-        ax2.plot(t, z_dot_pred_list, label="EKF z_dot_pred", color="green", linestyle="--")
-        ax2.set_ylabel("z_dot [m/s]")
+        # --- Velocity plot ---
+        ax[1].plot(t, z_dot_meas, label="Measured z_dot", color="purple")
+        ax[1].plot(t, z_dot_pred_list, label="EKF z_dot_pred", color="black")
+        ax[1].set_ylabel("Velocity [m/s]")
+        ax[1].set_xlabel("Time [s]")
+        ax[1].grid(True)
+        ax[1].legend()
 
-        # Combine legends
-        lines1, labels1 = ax1.get_legend_handles_labels()
-        lines2, labels2 = ax2.get_legend_handles_labels()
-        ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
-
-        plt.title("EKF State Estimation vs Measurements")
         plt.tight_layout()
         plt.show()

@@ -4,7 +4,7 @@
 import time
 from pynput import keyboard
 from crazyradio import Crazyradio
-from utils import HoverTrajectory, SinusoidalTrajectory, RadioStreamer, OptiTrackReceiver
+from trajectories import Orchestrator
 
 exit_flag = False
 
@@ -21,16 +21,16 @@ def on_press(key):
 
 
 if __name__ == "__main__":
-    streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+    #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
 
-    optitrack = OptiTrackReceiver(
-        rigid_body_name="bb3",          # match the name set in Motive
-        hostname="192.168.2.141",       # OptiTrack host PC IP
-    )
+    #optitrack = OptiTrackReceiver(
+    #    rigid_body_name="bb3",          # match the name set in Motive
+    #    hostname="192.168.2.141",       # OptiTrack host PC IP
+    #)
 
     # Keyboard listener for emergency landing / shutoff
-    listener = keyboard.Listener(on_press=on_press)
-    listener.start()
+    #listener = keyboard.Listener(on_press=on_press)
+    #listener.start()
 
     time.sleep(0.5)
 
@@ -41,29 +41,29 @@ if __name__ == "__main__":
     #     hover_height=0.7,     # meters
     # )
 
-    trajectory = SinusoidalTrajectory(
+    trajectory = Orchestrator(
         takeoff_duration=3.0,
+        hover_duration=1.0,
         landing_duration=3.0,
-        hover_height=0.6,   # centre altitude [m]
-        amplitude=0.3,      # half-amplitude [m]
-        frequency=0.5,      # oscillation frequency [Hz]
-        num_periods=4,      # number of complete oscillations
+        hover_height=1,   # centre altitude [m]
+        num_periods=2,      # number of complete oscillations
     )
 
     # trajectory.plot()
     # exit()
 
-    optitrack.start()   # blocks until NatNet connection is ready
+    #optitrack.start()   # blocks until NatNet connection is ready
 
     streaming_dt = 0.02
     start_time = time.time()
     next_time = time.time()
     cur_time = start_time
-
-    while cur_time - start_time < trajectory.duration:
+    end_time=10
+    while trajectory.status !="done":
+        
         setpoint = trajectory.evaluate(cur_time - start_time)
-        streamer.send(setpoint)
-
+        #streamer.send(setpoint)
+        print(trajectory.status,setpoint)
         next_time += streaming_dt
         cur_time = time.time()
         sleep_time = next_time - cur_time
@@ -75,12 +75,12 @@ if __name__ == "__main__":
 
         if exit_flag:
             for _ in range(int(3 / streaming_dt)):
-                streamer.send([0.0, 0.0, 0.0, 1.0])
+                #streamer.send([0.0, 0.0, 0.0, 1.0])
                 time.sleep(streaming_dt)
             break
 
-    streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
+    #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
-    optitrack.stop()
-    optitrack.plot_tracking_error(trajectory, start_time)
+    #optitrack.stop()
+    #optitrack.plot_tracking_error(trajectory, start_time)

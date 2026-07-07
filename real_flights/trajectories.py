@@ -1,6 +1,5 @@
 import atexit
 import array
-from datetime import datetime
 import math
 import time
 import queue
@@ -16,12 +15,11 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
-from utils.parameters import *
+from utils.parameters import N ,params,x0_val
+from state_estimation.kalman_filter import EKF
+from utils.support import ts
+import numpy as np
 
-
-
-def ts():
-    return datetime.now().strftime("%H:%M:%S.%f")[:-3]
 
 
 def solver_worker(x0, output_q ,controller):
@@ -66,7 +64,7 @@ class OCPYoyoTrajectory:
         self.acc_ref = None
 
         # Flag indicating whether a new solution has arrived
-        self.done = False
+        self.worker_done = False
 
         # Duration of the current spline segment
         self.T = 0
@@ -88,15 +86,16 @@ class OCPYoyoTrajectory:
         """
         self.x0 = x0
         self.controller.x0_val = x0
-
         # First segment → synchronous solve
         if self.actual_periods == 0:
             print(f"[{ts()}] FIRST SOLVE START")
             pos, vel, acc = self.controller.solve()
             print(f"[{ts()}] FIRST SOLVE DONE – SPLINE INITIALIZED")
             self._update_splines(pos, vel, acc)
+           
             return
-
+       
+       
         # Later segments → asynchronous worker solve
         print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
 
@@ -123,7 +122,7 @@ class OCPYoyoTrajectory:
 
         if not self.output_q.empty():
             msg = self.output_q.get()
-            self.done = msg["done"]
+            self.worker_done = msg["done"]
 
             self._update_splines(msg["pos"], msg["vel"], msg["acc"])
 
@@ -144,7 +143,7 @@ class OCPYoyoTrajectory:
         self.pos_ref = CubicSpline(t_nodes, pos)
         self.vel_ref = CubicSpline(t_nodes, vel)
         self.acc_ref = CubicSpline(t_nodes, acc)
-
+        self.actual_periods += 1
         print(f"[{ts()}] NEW SPLINE READY (T={self.T:.3f}s)")
 
 
@@ -159,15 +158,15 @@ class OCPYoyoTrajectory:
         if t >= self.max_computing_time:
             self._poll_worker_result()
 
-        pos = self.pos_ref(t)
-        vel = self.vel_ref(t)
-        acc = self.acc_ref(t)
+        pos = float(self.pos_ref(t))
+        vel = float(self.vel_ref(t))
+        acc = float(self.acc_ref(t))
         status = 1.0 if t < self.T else 0.0
         return [pos, vel, acc, status]
 
 
     # ------------------------------------------------------------------
-    def run_segment(self, x0, dt=0.01):
+    def plot_segment(self, x0, dt=0.01):
         """
         Run one full trajectory segment:
         - start solving the segment
@@ -182,12 +181,12 @@ class OCPYoyoTrajectory:
         results = []
 
         for t in times:
-            time.sleep(0.001)  # simulate real-time evaluation
+            time.sleep(0.02)  # simulate real-time evaluation
             print(f"[{ts()}] t={t:.3f}s")
             results.append(self.evaluate(t))
 
         results = np.array(results)
-        self.actual_periods += 1
+        
 
         # Plotting
         fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
@@ -227,7 +226,7 @@ class TakeoffTrajectory:
         # Total trajectory duration [s]
 
         # Time spent performing the minimum‑jerk climb [s]
-        self.takeoff_duration = takeoff_duration
+        self.T = takeoff_duration
 
         # Target hover altitude [m]
         self.hover_height = hover_height
@@ -271,29 +270,29 @@ class TakeoffTrajectory:
             status = 1.0 while active, 0.0 after completion
         """
         # Clamp time to valid range
-        t = max(0.0, min(t, self.takeoff_duration))
+        t = max(0.0, min(t, self.T))
 
         # Takeoff phase → minimum‑jerk climb
-        if t <= self.takeoff_duration:
+        if t <= self.T:
             pos, vel, acc = self._min_jerk(
-                t, self.takeoff_duration, 0.0, self.hover_height
+                t, self.T, 0.0, self.hover_height
             )
         # Hover phase → constant altitude
         else:
             pos, vel, acc = self.hover_height, 0.0, 0.0
 
-        status = 1.0 if t < self.takeoff_duration else 0.0
+        status = 1.0 if t < self.T else 0.0
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
-    def run_segment(self, dt=0.01):
+    def plot_segment(self, dt=0.01):
         """
         Plot position, velocity, and acceleration over time.
         """
         import numpy as np
         import matplotlib.pyplot as plt
 
-        times = np.arange(0.0, self.takeoff_duration + dt, dt)
+        times = np.arange(0.0, self.T + dt, dt)
         results = np.array([self.evaluate(t) for t in times])
 
         fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
@@ -322,7 +321,7 @@ class LandingTrajectory:
         # Total trajectory duration [s]
 
         # Time spent descending using minimum‑jerk [s]
-        self.landing_duration = landing_duration
+        self.T = landing_duration
 
         # Initial hover altitude [m]
         self.hover_height = hover_height
@@ -356,29 +355,29 @@ class LandingTrajectory:
         Returns:
             [pos_ref, vel_ref, acc_ref, status]
         """
-        t = max(0.0, min(t, self.landing_duration))
+        t = max(0.0, min(t, self.T))
 
         # Landing phase → minimum‑jerk descent
-        if t <= self.landing_duration:
+        if t <= self.T:
             pos, vel, acc = self._min_jerk(
-                t, self.landing_duration, self.hover_height, 0.0
+                t, self.T, self.hover_height, 0.0
             )
         # Ground phase → stay at 0 m
         else:
             pos, vel, acc = 0.0, 0.0, 0.0
 
-        status = 1.0 if t < self.landing_duration else 0.0
+        status = 1.0 if t < self.T else 0.0
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
-    def run_segment(self, dt=0.01):
+    def plot_segment(self, dt=0.01):
         """
         Plot position, velocity, and acceleration over time.
         """
         import numpy as np
         import matplotlib.pyplot as plt
 
-        times = np.arange(0.0, self.landing_duration + dt, dt)
+        times = np.arange(0.0, self.T + dt, dt)
         results = np.array([self.evaluate(t) for t in times])
 
         fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
@@ -406,7 +405,7 @@ class HoverTrajectory:
     """
 
     def __init__(self, duration, hover_height):
-        self.duration = duration
+        self.T = duration
         self.hover_height = hover_height
 
     # ------------------------------------------------------------------
@@ -417,24 +416,24 @@ class HoverTrajectory:
         Returns:
             [pos_ref, vel_ref, acc_ref, status]
         """
-        t = max(0.0, min(t, self.duration))
+        t = max(0.0, min(t, self.T))
 
         pos = self.hover_height
         vel = 0.0
         acc = 0.0
 
-        status = 1.0 if t < self.duration else 0.0
+        status = 1.0 if t < self.T else 0.0
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
-    def run_segment(self, dt=0.01):
+    def plot_segment(self, dt=0.01):
         """
         Plot position, velocity, and acceleration over time.
         """
         import numpy as np
         import matplotlib.pyplot as plt
 
-        times = np.arange(0.0, self.duration + dt, dt)
+        times = np.arange(0.0, self.T + dt, dt)
         results = np.array([self.evaluate(t) for t in times])
 
         fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
@@ -461,29 +460,74 @@ class Orchestrator:
         self.ocp_yoyo = OCPYoyoTrajectory(num_periods=num_periods)
         self.status = "takeoff"
         self.x0 = x0_val # Initial state for the OCP segment
-
-    def run(self):
+        self.actual_periods = self.ocp_yoyo.actual_periods
+        self.num_periods = num_periods
+        self.active_paradigm=self.takeoff
+        self.local_time_begin=0
+        self.global_time=0
+        self.T=takeoff_duration
+    def plot_segments(self):
+        self.actual_periods = self.ocp_yoyo.actual_periods
         if self.status == "takeoff":
-        
             print("Starting Takeoff Segment")
-            self.takeoff.run_segment()
+            self.takeoff.plot_segment()
             self.status = "hover"
+           
         elif self.status == "hover":
             print("Starting Hover Segment")
-            self.hover.run_segment()
+            self.hover.plot_segment()
             self.status = "ocp_yoyo"
         elif self.status == "ocp_yoyo":
             print("Starting OCP Yoyo Segment")
-            self.ocp_yoyo.run_segment(self.x0)
-            self.status = "landing"
+            self.ocp_yoyo.plot_segment(self.x0)
+            
+            if self.ocp_yoyo.actual_periods < self.num_periods:
+                self.status = "ocp_yoyo"
+            else:
+                self.status = "landing"
         elif self.status == "landing":
             print("Starting Landing Segment")
-            self.landing.run_segment()
+            self.landing.plot_segment()
             self.status = "done"
         else:
 
-            self.hover.run_segment()
+            self.hover.plot_segment()
             self.status = "done"
             print("All segments completed.")
+        
+    def evaluate(self, t):
+        
+        if self.status !="done":
+            sp=self.active_paradigm.evaluate(t-self.local_time_begin)
+        if self.status == "takeoff":
+            
+            if sp[3]==0:
+                self.local_time_begin=t
+                self.status="hover"
+                self.active_paradigm=self.hover
+        elif self.status == "hover":
+            if sp[3]==0:
+               self.local_time_begin=t
+               self.status="ocp_yoyo"
+               self.active_paradigm=self.ocp_yoyo
+               self.ocp_yoyo.start_segment_solve(self.x0)
+               self.actual_periods=self.ocp_yoyo.actual_periods
+        elif self.status=="ocp_yoyo":
+            self.actual_periods=self.ocp_yoyo.actual_periods
+            if sp[3]==0 and self.actual_periods < self.num_periods:
+               self.local_time_begin=t
+               self.status="ocp_yoyo"
+               self.ocp_yoyo.start_segment_solve(self.x0)
+            if sp[3]==0 and self.actual_periods==self.num_periods:
+                self.local_time_begin=t
+                self.status="landing"
+                self.active_paradigm=self.landing
+        elif self.status =="landing":
+            if sp[3]==0:
+                self.status="done"
+        elif self.status =="done":
+            sp=[0, 0, 0, 1]
+               
+        return sp
+        
 
-       
