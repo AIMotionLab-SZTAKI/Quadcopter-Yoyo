@@ -36,50 +36,48 @@ def compute_theta(z, L, h, r0, alpha):
     return (-r0 + np.sqrt(r0**2 - 2 * alpha * (h - L - z))) / alpha
 
 
-def beta_model(theta_dot, beta_m, beta_b):
-    """
-    Compute collision coefficient beta based on angular velocity.
-    
-    beta = beta_m * theta_dot^2 + beta_b
-    """
-    return theta_dot**2 * beta_m + beta_b 
+
 
 
 # =========================
 # 🔹 MEASUREMENT FUNCTION
 # =========================
 
-def g(x, L, h, r0, alpha):
+def g(x, L, r0, alpha):
     """
-    Compute predicted measurement z from state x = [theta, theta_dot].
+    Compute predicted measurement z from state x = [theta, theta_dot ,h ,h_dot].
     
     z = h - L + r0*theta + 0.5*alpha*theta^2
+
+    of course we can measur the heigh of the drone as well h
     """
     theta = x[0]
-    return h - L + r0 * theta + 0.5 * alpha * theta**2
+    h = x[2]
+    return ca.vertcat(h - L + r0 * theta + 0.5 * alpha * theta**2,h)
 
 
 # =========================
 # 🔹 SYSTEM DYNAMICS
 # =========================
 
-def f(x, r0, alpha, m, J, u=0):
+def f(x, r0, alpha, m, J, u):
     """
     Continuous-time dynamics of the system.
     
-    x = [theta, theta_dot]
+    x = [theta, theta_dot ,h ,h_dot]
     theta_dot_dot = - m * r * (grav + u) / I
     I = J + m * r^2 (moment of inertia with added radius)
     """
     theta = x[0]
     theta_dot = x[1]
-
+    h=x[2]
+    h_dot=x[3]
     r = radius(theta, r0, alpha)
     I = J + m * r**2
 
     theta_ddot = -m * r * (grav + u) / I
 
-    return ca.vertcat(theta_dot, theta_ddot)
+    return ca.vertcat(theta_dot, theta_ddot, h_dot, u)
 
 
 
@@ -87,7 +85,7 @@ def f(x, r0, alpha, m, J, u=0):
 # 🔹 NUMERICAL INTEGRATION
 # =========================
 
-def rk4_step(x, r0, alpha, m, J, u=0):
+def rk4_step(x, r0, alpha, m, J, u):
     """
     Single Runge-Kutta 4th order step for integrating dynamics.
     
