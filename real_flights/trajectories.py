@@ -481,6 +481,7 @@ class Orchestrator:
         self.filter=EKF(params["r0"],params["alpha"],params["m"],params["J"],params["L"],0.001,params["beta"],self.x)
         self.setpoints = []      
         self.timestamps = [] 
+        self.start_flag=False
     def check_emergency(self):
         return self.x[2]>2 or g(self.x,params["L"],params["r0"],params["alpha"])[0]<0.1
 
@@ -603,7 +604,7 @@ class Orchestrator:
         # STATE MACHINE: HOVER → OCP YOYO
         # ---------------------------------------------------------
         elif self.status == "hover":
-            if sp[3] == 0:
+            if sp[3] == 0 and self.start_flag:
                 self.local_time_begin = t
                 self.status = "ocp_yoyo"
                 self.active_paradigm = self.ocp_yoyo

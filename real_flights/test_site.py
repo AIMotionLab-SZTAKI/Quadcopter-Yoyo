@@ -5,11 +5,14 @@ import time
 from pynput import keyboard
 from crazyradio import Crazyradio
 from trajectories import Orchestrator
+from identification.collect_data import filter_points
+import motioncapture
 
 exit_flag = False
-
+start_flag = False
 def on_press(key):
     global exit_flag
+    global start_flag
     try:
         # Check if the spacebar is pressed
         if key == keyboard.Key.space:
@@ -18,19 +21,27 @@ def on_press(key):
             return False  # Stop the listener
     except Exception as e:
         print(f"Error: {e}")
-
+    try:
+        # Check if the spacebar is pressed
+        if key == keyboard.Key.enter:
+            print("Start playing with the yoyo")
+            start_flag = True
+            return True  # Stop the listener
+    except Exception as e:
+        print(f"Error: {e}")
 
 if __name__ == "__main__":
     #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
-
+    #optitrack_ip = "192.168.2.141"
+    #mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
     #optitrack = OptiTrackReceiver(
     #    rigid_body_name="bb3",          # match the name set in Motive
-    #    hostname="192.168.2.141",       # OptiTrack host PC IP
+    #    hostname="optitrack_ip,       # OptiTrack host PC IP
     #)
-
+    #m
     # Keyboard listener for emergency landing / shutoff
-    #listener = keyboard.Listener(on_press=on_press)
-    #listener.start()
+    listener = keyboard.Listener(on_press=on_press)
+    listener.start()
 
     time.sleep(0.5)
 
@@ -64,8 +75,14 @@ if __name__ == "__main__":
 
 
     while trajectory.status != "done":
+        #mc.waitForNextFrame()
+        #points = mc.pointCloud
+        #z=filter_points(points,middle, z_min, z_max, R)
+        #h=mc.rigidBodies["bb3"]
+        
+
         setpoint = trajectory.evaluate(cur_time - start_time)
-        print(trajectory.status, setpoint)
+        print(trajectory.status, setpoint,exit_flag)
 
 
 
@@ -81,5 +98,11 @@ if __name__ == "__main__":
             next_time += streaming_dt
 
         if exit_flag:
+            for _ in range(int(3 / streaming_dt)):
+                trajectory.status="emergency"
+                #streamer.send([0.0, 0.0, 0.0, 1.0])
+                time.sleep(streaming_dt)
             break
+        if start_flag:
+            trajectory.start_flag=True
     trajectory.plot_setpints()

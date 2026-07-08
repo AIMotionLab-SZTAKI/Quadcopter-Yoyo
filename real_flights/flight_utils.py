@@ -1,21 +1,11 @@
 import atexit
 import array
-from datetime import datetime
 import math
 import time
 import queue
 import multiprocessing as mp
 from crazyradio import Crazyradio
-import sys
-import os
-from scipy.interpolate import CubicSpline
-from multiprocessing import Process, Queue
 
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.append(PROJECT_ROOT)
-
-from trajectory_optimization.controller_Acados import Controller_Acados
-from utils.parameters import *
 class SinusoidalTrajectory:
     """
     Vertical trajectory: takeoff → sinusoidal hover → land.
@@ -113,188 +103,7 @@ class SinusoidalTrajectory:
                      f"N={self.num_periods})")
         plt.tight_layout()
         plt.show()
-from multiprocessing import Process, Queue
-from datetime import datetime
-import numpy as np
-from scipy.interpolate import CubicSpline
 
-
-def ts():
-    return datetime.now().strftime("%H:%M:%S.%f")[:-3]
-
-
-def solver_worker(input_q, output_q, N, params):
-    controller = Controller_Acados(None, N, params)
-    print(f"[{ts()}] WORKER STARTED")
-
-    while True:
-        try:
-            # non-blocking get
-            x0 = input_q.get_nowait()
-        except:
-            # nincs új adat → worker idle
-            continue
-
-        if x0 is None:
-            print(f"[{ts()}] WORKER STOP")
-            break
-
-        controller.x0_val = x0
-        print(f"[{ts()}] WORKER SOLVE START (x0={x0})")
-
-        pos, vel, acc = controller.solve()
-
-        print(f"[{ts()}] WORKER SOLVE DONE – sending result")
-        output_q.put({
-            "done": True,
-            "pos": pos,
-            "vel": vel,
-            "acc": acc
-        })
-
-
-
-class OCPYoyoTrajectory:
-    def __init__(self, num_periods):
-        self.num_periods      = num_periods
-        self.actual_peroids   = 0
-        self.x0               = None
-
-        self.controller = Controller_Acados(self.x0, N, params)
-
-        # régi spline-ok
-        self.old_pos_ref = None
-        self.old_vel_ref = None
-        self.old_acc_ref = None
-
-        # új spline-ok
-        self.new_pos_ref = None
-        self.new_vel_ref = None
-        self.new_acc_ref = None
-        self.done=False
-
-
-        self.T = 0
-        self.max_computing_time = 0.5   # <<< EZ A LÉNYEG: 0.5 s után új spline
-
-        # worker process
-        self.input_q  = Queue()
-        self.output_q = Queue()
-        self.worker   = Process(
-            target=solver_worker,
-            args=(self.input_q, self.output_q, N, params)
-        )
-        self.worker.start()
-
-    # ------------------------------------------------------------------
-    def solve_one_segment(self, x0):
-        self.controller.x0_val = x0
-
-        # FIRST ITERATION: synchronous → régi spline
-        if self.actual_peroids == 0:
-            print(f"[{ts()}] FIRST SOLVE START")
-            pos, vel, acc = self.controller.solve()
-            print(f"[{ts()}] FIRST SOLVE DONE – OLD spline set")
-            self._update_old_splines(pos, vel, acc)
-            return
-
-        # későbbi iterációk → workernek küldjük
-        print(f"[{ts()}] SENDING x0 TO WORKER (x0={x0})")
-        self.input_q.put(x0)
-
-    # ------------------------------------------------------------------
-    def _try_update_from_queue(self):
-        if not self.output_q.empty():
-            msg = self.output_q.get()
-
-            # msg egy dict → így kell kivenni
-            self.done = msg["done"]
-            pos = msg["pos"]
-            vel = msg["vel"]
-            acc = msg["acc"]
-
-            print(f"[{ts()}] NEW RESULT RECEIVED → NEW spline update")
-            self._update_new_splines(pos, vel, acc)
- 
-
-
-    # ------------------------------------------------------------------
-    def _update_old_splines(self, pos, vel, acc):
-        dt = 0.001
-        T = len(pos) * dt
-        t_nodes = np.arange(0, T, dt)
-
-        self.old_pos_ref = CubicSpline(t_nodes, pos)
-        self.old_vel_ref = CubicSpline(t_nodes, vel)
-        self.old_acc_ref = CubicSpline(t_nodes, acc)
-
-        self.T = T
-        print(f"[{ts()}] OLD SPLINE SET (T={T:.3f}s)")
-
-    def _update_new_splines(self, pos, vel, acc):
-        dt = 0.001
-        T = len(pos) * dt
-        t_nodes = np.arange(0, T, dt)
-
-        self.new_pos_ref = CubicSpline(t_nodes, pos)
-        self.new_vel_ref = CubicSpline(t_nodes, vel)
-        self.new_acc_ref = CubicSpline(t_nodes, acc)
-
-        print(f"[{ts()}] NEW SPLINE READY (T={T:.3f}s)")
-
-    # ------------------------------------------------------------------
-    def evaluate(self, t):
-        # menet közben is megnézzük, jött‑e új megoldás
-        self._try_update_from_queue()
-        print(t,self.done)
-        # <<< EZ A LÉNYEG: IDŐALAPÚ VÁLTÁS >>>
-        if self.done and t >= self.max_computing_time:
-
-            pos = self.new_pos_ref(t)
-            vel = self.new_vel_ref(t)
-            acc = self.new_acc_ref(t)
-        else:
-            pos = self.old_pos_ref(t)
-            vel = self.old_vel_ref(t)
-            acc = self.old_acc_ref(t)
-
-        return [pos, vel, acc, 0]
-
-    # ------------------------------------------------------------------
-    def eval_one_segment(self, x0, dt=0.01):
-        self.x0 = x0
-        print(f"[{ts()}] EVAL SEGMENT START")
-        self.solve_one_segment(x0)
-
-        import matplotlib.pyplot as plt
-
-        times   = np.arange(0.0, self.T, dt)
-        results = []
-
-        for t in times:
-            results.append(self.evaluate(t))
-
-        results = np.array(results)
-
-        self.actual_peroids += 1
-       
-           
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle(f"Sinusoidal Trajectory N={self.num_periods}")
-        plt.tight_layout()
-        plt.show()
-        if self.actual_periods >= self.num_periods:
-            self.close()
-    def close(self):
-        self.input_q.put(None)
-        self.worker.join()
 
 class HoverTrajectory:
     """
@@ -382,7 +191,6 @@ class HoverTrajectory:
         fig.suptitle("Vertical Trajectory")
         plt.tight_layout()
         plt.show()
-
 
 class RadioStreamer:
     """
