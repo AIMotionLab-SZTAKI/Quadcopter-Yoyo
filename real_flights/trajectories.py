@@ -15,6 +15,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
+from identification.dynamics import g
 from utils.parameters import N ,params,x0_val
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
@@ -22,23 +23,32 @@ import numpy as np
 
 
 
-def solver_worker(x0, output_q ,controller):
-    """
-    Egy solve → egy process → event-based MPC.
-    A controller-t a workerben kell létrehozni!
-    """
+def solver_worker(x0, output_q, controller):
     print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
     controller.x0_val = x0
 
-    pos, vel, acc = controller.solve()
-    print(f"[{ts()}] Done EVENT-BASED WORKER")
-    output_q.put({
-        "pos": pos,
-        "vel": vel,
-        "acc": acc,
-        "done": True,
-        "timestamp": time.time()
-    })
+    try:
+        pos, vel, acc = controller.solve()
+        print(f"[{ts()}] Done EVENT-BASED WORKER")
+        output_q.put({
+            "pos": pos,
+            "vel": vel,
+            "acc": acc,
+            "emergency": False,
+            "timestamp": time.time()
+        })
+    except Exception as e:
+        print(f"[{ts()}] WORKER SOLVE FAILED – EMERGENCY MODE: {e}")
+
+    
+        output_q.put({
+            "pos": pos,
+            "vel": vel,
+            "acc": acc,
+            "emergency": True,
+            "timestamp": time.time()
+        })
+
 
 
 
@@ -54,7 +64,7 @@ class OCPYoyoTrajectory:
         self.num_periods      = num_periods
         self.actual_periods   = 0
         self.x0               = None
-
+        self.acados_error_flag = False
         # Main ACADOS controller (used only for the first synchronous solve)
         self.controller = Controller_Acados(self.x0, N, params)
 
@@ -89,11 +99,15 @@ class OCPYoyoTrajectory:
         # First segment → synchronous solve
         if self.actual_periods == 0:
             print(f"[{ts()}] FIRST SOLVE START")
-            pos, vel, acc = self.controller.solve()
-            print(f"[{ts()}] FIRST SOLVE DONE – SPLINE INITIALIZED")
-            self._update_splines(pos, vel, acc)
-           
+            try:
+                pos, vel, acc = self.controller.solve()
+                print(f"[{ts()}] FIRST SOLVE DONE – SPLINE INITIALIZED")
+                self._update_splines(pos, vel, acc)
+            except Exception as e:
+                print(f"[{ts()}] FIRST SOLVE FAILED – EMERGENCY MODE: {e}")
+                self.acados_error_flag = True
             return
+
        
        
         # Later segments → asynchronous worker solve
@@ -122,8 +136,7 @@ class OCPYoyoTrajectory:
 
         if not self.output_q.empty():
             msg = self.output_q.get()
-            self.worker_done = msg["done"]
-
+            self.acados_error_flag=msg["emergency"]
             self._update_splines(msg["pos"], msg["vel"], msg["acc"])
 
             # Worker finished → join and clear
@@ -176,32 +189,32 @@ class OCPYoyoTrajectory:
         self.x0 = x0
         print(f"[{ts()}] EVAL SEGMENT START")
         self.start_segment_solve(x0)
+        if self.acados_error_flag==False:
+            times   = np.arange(0.0, self.T, dt)
+            results = []
 
-        times   = np.arange(0.0, self.T, dt)
-        results = []
+            for t in times:
+                time.sleep(0.02)  # simulate real-time evaluation
+                print(f"[{ts()}] t={t:.3f}s")
+                results.append(self.evaluate(t))
 
-        for t in times:
-            time.sleep(0.02)  # simulate real-time evaluation
-            print(f"[{ts()}] t={t:.3f}s")
-            results.append(self.evaluate(t))
+            results = np.array(results)
+            
 
-        results = np.array(results)
-        
+            # Plotting
+            fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
+            labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
 
-        # Plotting
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
+            for ax, data, label in zip(axes, results[:, :3].T, labels):
+                ax.plot(times, data)
+                ax.set_ylabel(label)
+                ax.grid(True)
 
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle(f"Sinusoidal Trajectory N={self.num_periods}")
-        plt.tight_layout()
-        plt.show()
-        
+            axes[-1].set_xlabel("Time [s]")
+            fig.suptitle(f"Sinusoidal Trajectory N={self.num_periods}")
+            plt.tight_layout()
+            plt.show()
+            
         if self.actual_periods >= self.num_periods:
             self.close()
 
@@ -457,77 +470,214 @@ class Orchestrator:
         self.takeoff = TakeoffTrajectory(takeoff_duration, hover_height)
         self.hover = HoverTrajectory(hover_duration, hover_height)
         self.landing = LandingTrajectory(landing_duration, hover_height)
-        self.ocp_yoyo = OCPYoyoTrajectory(num_periods=num_periods)
+        self.ocp_yoyo = OCPYoyoTrajectory(num_periods)
         self.status = "takeoff"
-        self.x0 = x0_val # Initial state for the OCP segment
+        self.x = x0_val # Initial state for the OCP segment
         self.actual_periods = self.ocp_yoyo.actual_periods
         self.num_periods = num_periods
         self.active_paradigm=self.takeoff
         self.local_time_begin=0
-        self.global_time=0
         self.T=takeoff_duration
+        self.filter=EKF(params["r0"],params["alpha"],params["m"],params["J"],params["L"],0.001,params["beta"],self.x)
+        self.setpoints = []      
+        self.timestamps = [] 
+    def check_emergency(self):
+        return self.x[2]>2 or g(self.x,params["L"],params["r0"],params["alpha"])[0]<0.1
+
     def plot_segments(self):
+        """
+        Plot the currently active trajectory segment.
+        If the OCP solver has ever failed (acados_error_flag == True),
+        the system switches into EMERGENCY mode and plots a safe hover spline.
+        """
+
+        # Update the number of completed OCP periods
         self.actual_periods = self.ocp_yoyo.actual_periods
+
+        # ---------------------------------------------------------
+        # EMERGENCY MODE CHECK
+        # ---------------------------------------------------------
+        if self.check_emergency():
+            print("[EMERGENCY] Dangerous state → switching to emergency mode")
+            self.status = "emergency"
+
+            # Emergency hover: hold current height for a long duration
+            h0 = self.x[2]
+            self.hover.hover_height = h0
+            self.hover.T = 1000
+
+            # Plot the emergency spline
+            self.hover.plot_segment()
+            return
+
+        if self.ocp_yoyo.acados_error_flag:
+            print("[EMERGENCY] ACADOS failure detected → switching to emergency mode")
+            self.status = "emergency"
+
+            # Emergency hover: hold current height for a long duration
+            h0 = self.x[2]
+            self.hover.hover_height = h0
+            self.hover.T = 1000
+
+            # Plot the emergency spline
+            self.hover.plot_segment()
+            return
+
+        # ---------------------------------------------------------
+        # NORMAL OPERATION
+        # ---------------------------------------------------------
         if self.status == "takeoff":
             print("Starting Takeoff Segment")
             self.takeoff.plot_segment()
             self.status = "hover"
-           
+
         elif self.status == "hover":
             print("Starting Hover Segment")
             self.hover.plot_segment()
             self.status = "ocp_yoyo"
+
         elif self.status == "ocp_yoyo":
             print("Starting OCP Yoyo Segment")
-            self.ocp_yoyo.plot_segment(self.x0)
-            
+            self.ocp_yoyo.plot_segment(self.x)
+
+            # Decide whether to continue OCP or switch to landing
             if self.ocp_yoyo.actual_periods < self.num_periods:
                 self.status = "ocp_yoyo"
             else:
                 self.status = "landing"
+
         elif self.status == "landing":
             print("Starting Landing Segment")
             self.landing.plot_segment()
             self.status = "done"
-        else:
 
+        elif self.status == "done":
+            print("All segments completed.")
             self.hover.plot_segment()
             self.status = "done"
-            print("All segments completed.")
-        
-    def evaluate(self, t):
-        
-        if self.status !="done":
-            sp=self.active_paradigm.evaluate(t-self.local_time_begin)
-        if self.status == "takeoff":
-            
-            if sp[3]==0:
-                self.local_time_begin=t
-                self.status="hover"
-                self.active_paradigm=self.hover
-        elif self.status == "hover":
-            if sp[3]==0:
-               self.local_time_begin=t
-               self.status="ocp_yoyo"
-               self.active_paradigm=self.ocp_yoyo
-               self.ocp_yoyo.start_segment_solve(self.x0)
-               self.actual_periods=self.ocp_yoyo.actual_periods
-        elif self.status=="ocp_yoyo":
-            self.actual_periods=self.ocp_yoyo.actual_periods
-            if sp[3]==0 and self.actual_periods < self.num_periods:
-               self.local_time_begin=t
-               self.status="ocp_yoyo"
-               self.ocp_yoyo.start_segment_solve(self.x0)
-            if sp[3]==0 and self.actual_periods==self.num_periods:
-                self.local_time_begin=t
-                self.status="landing"
-                self.active_paradigm=self.landing
-        elif self.status =="landing":
-            if sp[3]==0:
-                self.status="done"
-        elif self.status =="done":
-            sp=[0, 0, 0, 1]
-               
-        return sp
-        
 
+        elif self.status == "emergency":
+            print("[EMERGENCY] Plotting emergency hover segment")
+            h0 = self.x[2]
+            self.hover.hover_height = h0
+            self.hover.T = 1000
+            self.hover.plot_segment()
+
+    def evaluate(self, t, measured_z=0, measured_h=0):
+        """
+        Evaluate the active trajectory paradigm at time t.
+        Handles state transitions between takeoff → hover → OCP yoyo → landing → done.
+        If the OCP solver has ever failed (acados_error_flag == True),
+        the system switches immediately into EMERGENCY mode and returns a safe setpoint.
+        """
+        
+        # ---------------------------------------------------------
+        # EMERGENCY MODE CHECK
+        # ---------------------------------------------------------
+        # If ACADOS failed at any point, the OCP yoyo controller sets acados_error_flag = True.
+        # In this case, the orchestrator must immediately switch to a safe emergency output.
+
+
+        if self.ocp_yoyo.acados_error_flag or self.check_emergency():
+            # Emergency: hold current height, zero velocity/acceleration, status=1 (active)
+            self.status="emergency"
+            
+
+        # ---------------------------------------------------------
+        # NORMAL OPERATION: evaluate the active trajectory
+        # ---------------------------------------------------------
+        if self.status != "emergency":
+            sp = self.active_paradigm.evaluate(t - self.local_time_begin)
+
+        # ---------------------------------------------------------
+        # STATE MACHINE: TAKEOFF → HOVER
+        # ---------------------------------------------------------
+        if self.status == "takeoff":
+            # sp[3] == 0 means the current segment has finished
+            if sp[3] == 0:
+                self.local_time_begin = t
+                self.status = "hover"
+                self.active_paradigm = self.hover
+
+        # ---------------------------------------------------------
+        # STATE MACHINE: HOVER → OCP YOYO
+        # ---------------------------------------------------------
+        elif self.status == "hover":
+            if sp[3] == 0:
+                self.local_time_begin = t
+                self.status = "ocp_yoyo"
+                self.active_paradigm = self.ocp_yoyo
+
+                # Start solving the first OCP segment
+                self.ocp_yoyo.start_segment_solve(self.x)
+                self.actual_periods = self.ocp_yoyo.actual_periods
+
+        # ---------------------------------------------------------
+        # STATE MACHINE: OCP YOYO → next OCP YOYO or LANDING
+        # ---------------------------------------------------------
+        elif self.status == "ocp_yoyo":
+            self.actual_periods = self.ocp_yoyo.actual_periods
+
+            # Continue solving next OCP segment
+            if sp[3] == 0 and self.actual_periods < self.num_periods:
+                self.local_time_begin = t
+                self.status = "ocp_yoyo"
+                self.ocp_yoyo.start_segment_solve(self.x)
+
+            # All OCP periods completed → switch to landing
+            if sp[3] == 0 and self.actual_periods == self.num_periods:
+                self.local_time_begin = t
+                self.status = "landing"
+                self.active_paradigm = self.landing
+
+        # ---------------------------------------------------------
+        # STATE MACHINE: LANDING → DONE
+        # ---------------------------------------------------------
+        elif self.status == "landing":
+            if sp[3] == 0:
+                self.status = "done"
+                self.active_paradigm = self.landing
+
+                # Force landing to zero height and long duration
+                self.active_paradigm.hover_height = 0
+                self.active_paradigm.T = 600
+
+        # ---------------------------------------------------------
+        # FINAL STATE: DONE
+        # ---------------------------------------------------------
+        elif self.status == "done":
+            # Output a stable idle setpoint
+            sp = [0, 0, 0, 1]
+
+
+        # ---------------------------------------------------------
+        # Emergeny STATE: Acados error and usntable states
+        # ---------------------------------------------------------
+        elif self.status == "emergency":
+            # Output a stable idle setpoint
+            sp = [1, 0, 0, 1]
+        self.setpoints.append(sp)
+        self.timestamps.append(t)
+        return sp
+    def plot_setpints(self):
+
+
+        setpoints = np.array(self.setpoints)  # ha még nem volt átalakítva
+
+        fig, axs = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
+
+        axs[0].plot(self.timestamps, setpoints[:,0], label="h", color="tab:blue")
+        axs[0].set_ylabel("h [m]")
+        axs[0].grid(True)
+
+        axs[1].plot(self.timestamps, setpoints[:,1], label="h_dot", color="tab:orange")
+        axs[1].set_ylabel("h_dot [m/s]")
+        axs[1].grid(True)
+
+        axs[2].plot(self.timestamps, setpoints[:,2], label="h_ddot", color="tab:green")
+        axs[2].set_ylabel("h_ddot [m/s²]")
+        axs[2].set_xlabel("time [s]")
+        axs[2].grid(True)
+
+        plt.suptitle("Trajectory streamed setpoints (h, h_dot, h_ddot)")
+        plt.show()

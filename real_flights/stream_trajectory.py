@@ -53,20 +53,27 @@ if __name__ == "__main__":
     # exit()
 
     #optitrack.start()   # blocks until NatNet connection is ready
-
+    import time
+    import matplotlib.pyplot as plt
+    import numpy as np
     streaming_dt = 0.02
     start_time = time.time()
-    next_time = time.time()
     cur_time = start_time
-    end_time=10
-    while trajectory.status !="done":
-        
+    next_time = start_time
+
+
+
+    while trajectory.status != "done":
         setpoint = trajectory.evaluate(cur_time - start_time)
-        #streamer.send(setpoint)
-        print(trajectory.status,setpoint)
+        print(trajectory.status, setpoint)
+
+
+
+        # időzítés
         next_time += streaming_dt
         cur_time = time.time()
         sleep_time = next_time - cur_time
+
         if sleep_time > 0:
             time.sleep(sleep_time)
         else:
@@ -74,13 +81,5 @@ if __name__ == "__main__":
             next_time += streaming_dt
 
         if exit_flag:
-            for _ in range(int(3 / streaming_dt)):
-                #streamer.send([0.0, 0.0, 0.0, 1.0])
-                time.sleep(streaming_dt)
             break
-
-    #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
-    time.sleep(0.5)
-
-    #optitrack.stop()
-    #optitrack.plot_tracking_error(trajectory, start_time)
+    trajectory.plot_setpints()

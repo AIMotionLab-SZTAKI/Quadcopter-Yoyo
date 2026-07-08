@@ -6,9 +6,10 @@ from acados_template import AcadosOcpSolver, AcadosCasadiOcpSolver
 import numpy as np
 from typing import Union
 from scipy.interpolate import CubicSpline
+from datetime import datetime
 
-# --- Dynamics: RK4 integrator ---
-def rk4_step(state, u, dt,J=J,alpha=alpha):
+# --- Dynamics: RK4 integrator --- # Casadi compatible rk4 stepper function
+def rk4_step_CasADi(state, u, dt,J=J,alpha=alpha):
     # Unpack state vector
     theta     = state[0]   # angular position
     theta_dot = state[1]   # angular velocity
@@ -63,7 +64,6 @@ def rk4_step(state, u, dt,J=J,alpha=alpha):
     state_next = ca.vertcat(x_next, y_next, h_next, h_dot_next)
     return state_next, L_step
 
-
 def robust_simulate_one(x0, U, dt_old, dt_new,J_sim=J,alpha_sim=alpha):
 
     if hasattr(x0, "full"):
@@ -87,7 +87,7 @@ def robust_simulate_one(x0, U, dt_old, dt_new,J_sim=J,alpha_sim=alpha):
         u = U[node_index]
 
         # --- tiszta dinamika ---
-        x, _ = rk4_step(x, float(u), dt,J_sim,alpha_sim)
+        x, _ = rk4_step_CasADi(x, float(u), dt,J_sim,alpha_sim)
         x = np.array(x).flatten()
 
         # =========================
@@ -125,7 +125,8 @@ def disassemble(opt):
 
 
 
-
+def ts():
+    return datetime.now().strftime("%H:%M:%S.%f")[:-3]
 
 
 def build_time_grid(n_points, dt_opt_cat):
