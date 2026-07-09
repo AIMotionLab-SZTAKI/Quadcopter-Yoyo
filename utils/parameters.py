@@ -38,34 +38,28 @@ h_tolarance = 0.1
 
 max_computing_time = 0.5     # Max time per ACADOS solve (seconds)
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])
-
 # === Parameter dictionary for the Controller class ===
 params = {
+    # Physical parameters
+    "L": L,
+    "m": m,
+    "r0": r0,
+    "J": J,
+    "alpha": alpha,
+    "g": g,
+    "beta": beta,
 
-    # --- Physical parameters ---
-    "L": 1.213,          # [m] reference height (collision threshold)
-    "m": 0.045,          # [kg] mass of the sliding object on the spiral
-    "r0": 0.015,         # [m] base radius of the spiral
-    "J": 2.5e-5,         # [kg·m²] inertia of the sliding object
-    "alpha": 0.12,       # [1/rad] spiral curvature coefficient
-    "g": 9.81,           # [m/s²] gravitational acceleration
-    "beta": 0.45,        # restitution coefficient (impact bounce)
-
-    # --- MPC parameters ---
-    "dt_min": 0.005,     # [s] minimum integration step
-    "dt_max": 0.02,      # [s] maximum integration step
-    "U_min": -5.0,       # [m/s²] minimum vertical acceleration input
-    "U_max":  5.0,       # [m/s²] maximum vertical acceleration input
-    "h_min": 0.0,        # [m] minimum allowed drone height
-    "h_max": 2.5,        # [m] maximum allowed drone height
-
-    # Target state for MPC (desired final state)
-    "x_target": ca.DM([0.0, 0.0, 1, 0.0]),
-
-    # --- Other settings ---
-    "max_computing_time": max_computing_time  # [s] maximum allowed MPC solve time
+    # MPC parameters
+    "dt_min": dt_min,
+    "dt_max": dt_max,
+    "U_min": U_min,
+    "U_max": U_max,
+    "h_min": h_min,
+    "h_max": h_max,
+    "x_target": ca.DM(x_target),   
+    # Other settings
+    "max_computing_time": max_computing_time
 }
-
 
 
 simulation_time=5
@@ -129,5 +123,5 @@ def get_betas(data_dir):
     }
 
     return results, betas, types
-betas_path="../mesurments/betas"
+betas_path="/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas"
 results, betas,types= get_betas(betas_path)

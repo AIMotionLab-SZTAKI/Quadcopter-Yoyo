@@ -9,25 +9,18 @@ class Controller:
         # --- Initialization ---
         self.x0_val = x0_val      # Initial state vector
         self.N = N                # Prediction horizon
-        self.params = params
-
+        self.params=params
         # --- Parameters (loaded from dictionary) ---
-        self.dt_min = params["dt_min"]        # Minimum timestep for MPC
-        self.dt_max = params["dt_max"]        # Maximum timestep for MPC
-        self.U_min  = params["U_min"]         # Minimum vertical acceleration
-        self.U_max  = params["U_max"]         # Maximum vertical acceleration
-        self.h_min  = params["h_min"]         # Minimum allowed drone height
-        self.h_max  = params["h_max"]         # Maximum allowed drone height
-        self.x_target = params["x_target"]    # Target state for MPC
-        self.alpha=params["alpha"]
-        self.beta = params["beta"]            # Restitution coefficient
-        self.r0 = params["r0"]                # Spiral base radius
-        self.m=params["m"]
-        self.J=params["J"]
-        # Storage for MPC results
-        self.u_opt = []                       # Optimal control sequence
-        self.x_opt = []                       # Optimal state trajectory
-
+        self.dt_min = params["dt_min"]
+        self.dt_max = params["dt_max"]
+        self.U_min = params["U_min"]
+        self.U_max = params["U_max"]
+        self.h_min = params["h_min"]
+        self.h_max = params["h_max"]
+        self.x_target = params["x_target"]
+        self.beta = params["beta"]
+        self.u_opt=[]
+        self.x_opt=[]
    
     def solve(self):
         """

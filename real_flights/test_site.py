@@ -1,92 +1,138 @@
-# in addition to other scripts, this one needs the following packages to be installed:
-# pyusb (version 1.2.1), libusb, libusb-package, pynput
+# Required external packages for this script:
+# pyusb (1.2.1), libusb, libusb-package → for Crazyradio communication
+# pynput → for keyboard event handling
 
 import time
 from pynput import keyboard
 from crazyradio import Crazyradio
-from trajectories import Orchestrator
+
+# Custom trajectory generator and orchestrator for drone/yoyo motion
+from trajectories import Orchestrator, SinusoidalTrajectory
+
+# Point-cloud filtering function used for z‑estimation
 from identification.collect_data import filter_points
+
+import sys
+
+# -------------------------------------------------------------------------
+# IMPORTANT: Force Python to load the modified libmotioncapture version.
+# This overrides the venv-installed version, ensuring that the custom
+# pointCloud attribute is available.
+# -------------------------------------------------------------------------
+sys.path.insert(0, "/home/tomi/optitrack/libmotioncapture")
+
 import motioncapture
 
+# OptiTrack receiver and Crazyradio streamer utilities
+from flight_utils import OptiTrackReceiver, RadioStreamer
+
+# Flags controlled by keyboard input
 exit_flag = False
 start_flag = False
+
+
 def on_press(key):
+    """
+    Keyboard callback:
+    - SPACE → emergency landing (exit_flag = True)
+    - ENTER → start yoyo motion (start_flag = True)
+    """
     global exit_flag
     global start_flag
+
     try:
-        # Check if the spacebar is pressed
         if key == keyboard.Key.space:
             print("Spacebar pressed. Entering emergency landing...")
             exit_flag = True
-            return False  # Stop the listener
-    except Exception as e:
-        print(f"Error: {e}")
-    try:
-        # Check if the spacebar is pressed
-        if key == keyboard.Key.enter:
-            print("Start playing with the yoyo")
-            start_flag = True
-            return True  # Stop the listener
+            return False  # stop keyboard listener
     except Exception as e:
         print(f"Error: {e}")
 
+    try:
+        if key == keyboard.Key.enter:
+            print("Start playing with the yoyo")
+            start_flag = True
+            return True  # keep listener running
+    except Exception as e:
+        print(f"Error: {e}")
+
+
 if __name__ == "__main__":
-    #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+
+    # IP address of the OptiTrack Motive server
     #optitrack_ip = "192.168.2.141"
-    #mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
-    #optitrack = OptiTrackReceiver(
-    #    rigid_body_name="bb3",          # match the name set in Motive
-    #    hostname="optitrack_ip,       # OptiTrack host PC IP
-    #)
-    #m
-    # Keyboard listener for emergency landing / shutoff
+    #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+    # ---------------------------------------------------------------------
+    # Connect to OptiTrack using the modified libmotioncapture library.
+    # This version supports pointCloud, which is essential for your z-filter.
+    # ---------------------------------------------------------------------
+    mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
+
+    # OptiTrack receiver for rigid-body pose streaming
+    optitrack = OptiTrackReceiver(
+        rigid_body_name="bb2",      # must match Motive rigid body name
+        hostname="optitrack_ip",    # NOTE: this is a string literal, not the variable
+    )
+
+    # Start keyboard listener for emergency landing and start command
     listener = keyboard.Listener(on_press=on_press)
     listener.start()
 
     time.sleep(0.5)
 
-    # trajectory = HoverTrajectory(
-    #     duration=10.0,  # total flight duration [s]
-    #     takeoff_duration=3.0,
-    #     landing_duration=3.0,
-    #     hover_height=0.7,     # meters
-    # )
-
+    # Trajectory orchestrator: handles takeoff → hover → yoyo → landing
     trajectory = Orchestrator(
         takeoff_duration=3.0,
         hover_duration=1.0,
         landing_duration=3.0,
-        hover_height=1,   # centre altitude [m]
-        num_periods=2,      # number of complete oscillations
+        hover_height=1.0,     # desired hover altitude [m]
+        num_periods=2,        # number of yoyo oscillations
+
+        ekf_debug_flag=True   # Will stream only the SinusoidalTrajectory with
+                              # this parameteres: SinusoidalTrajectory(
+                              #  takeoff_duration=3.0,
+                              #  landing_duration=3.0,
+                              #  hover_height=0.6,   # centre altitude [m]
+                              #  amplitude=0.3,      # half-amplitude [m]
+                              #  frequency=0.5,      # oscillation frequency [Hz]
+                              #  num_periods=4,      # number of complete oscillations
+                              #  )
     )
 
-    # trajectory.plot()
-    # exit()
-
-    #optitrack.start()   # blocks until NatNet connection is ready
-    import time
     import matplotlib.pyplot as plt
     import numpy as np
-    streaming_dt = 0.02
+    #optitrack.start()   # blocks until NatNet connection is ready
+
+    streaming_dt = 0.02  # control loop period (50 Hz)
     start_time = time.time()
     cur_time = start_time
     next_time = start_time
 
-
-
+    # ---------------------------------------------------------------------
+    # Main control loop: runs until trajectory.status becomes "done"
+    # ---------------------------------------------------------------------
     while trajectory.status != "done":
+
+        # Wait for the next OptiTrack frame
         #mc.waitForNextFrame()
+
+        # Point cloud from OptiTrack (requires modified libmotioncapture)
         #points = mc.pointCloud
-        #z=filter_points(points,middle, z_min, z_max, R)
-        #h=mc.rigidBodies["bb3"]
-        
 
-        setpoint = trajectory.evaluate(cur_time - start_time)
-        print(trajectory.status, setpoint,exit_flag)
+        # Rigid-body position (x, y, z)
+        #h = mc.rigidBodies["bb2"].position
 
+        # Filter the point cloud to estimate z around the drone
+        #z = filter_points(points, [h[0], h[1]], 0, h[2], R=0.1) # filter the point to the yoyo position
+                                                                # ofc the yoyo is expected under the drone
+                                                                # in a cylinder space
+        #h = h[2]  # only keep altitude of the yoyo
 
-
-        # időzítés
+        # Evaluate trajectory: compute next setpoint based on time, height, and filtered z
+        setpoint = trajectory.evaluate(cur_time - start_time, 0.9, 1)
+        print(trajectory.status, setpoint)
+        #streamer.send(setpoint)
+        # Real-time timing control
         next_time += streaming_dt
         cur_time = time.time()
         sleep_time = next_time - cur_time
@@ -97,12 +143,23 @@ if __name__ == "__main__":
             print("Could not be evaluated in real-time")
             next_time += streaming_dt
 
+        # Emergency landing sequence
         if exit_flag:
             for _ in range(int(3 / streaming_dt)):
-                trajectory.status="emergency"
+                trajectory.status = "emergency"
                 #streamer.send([0.0, 0.0, 0.0, 1.0])
                 time.sleep(streaming_dt)
             break
+
+        # Start yoyo motion when ENTER is pressed
         if start_flag:
-            trajectory.start_flag=True
+            trajectory.start_flag = True
+    #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
+    time.sleep(0.5)
+
+    optitrack.stop()
+    # Plot debugging outputs
     trajectory.plot_setpints()
+    trajectory.plot_filter_outputs()
+    trajectory.plot_filter_error()
+    trajectory.plot_h_meas_vs_setpoint_vs_h_filter()

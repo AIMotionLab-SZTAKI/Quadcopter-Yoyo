@@ -4,7 +4,7 @@
 import time
 from pynput import keyboard
 from crazyradio import Crazyradio
-from utils import HoverTrajectory, SinusoidalTrajectory, RadioStreamer, OptiTrackReceiver
+from flight_utils import HoverTrajectory, SinusoidalTrajectory, RadioStreamer, OptiTrackReceiver
 
 exit_flag = False
 
@@ -24,7 +24,7 @@ if __name__ == "__main__":
     streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
 
     optitrack = OptiTrackReceiver(
-        rigid_body_name="bb3",          # match the name set in Motive
+        rigid_body_name="bb2",          # match the name set in Motive
         hostname="192.168.2.141",       # OptiTrack host PC IP
     )
 

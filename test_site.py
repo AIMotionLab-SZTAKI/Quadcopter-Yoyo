@@ -76,6 +76,3 @@ C_Ac = Controller_Acados(x0_val, N, params)
 
 # --- 6B: Solve one trajectory ---
 C_Ac.control_loop(50,x0_val[0:4],True,stats['beta_avg'],stats['beta_min'],stats['beta_max'])
-
-
-

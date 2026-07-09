@@ -3,7 +3,6 @@ import matplotlib.pyplot as plt
 import os
 from utils.parameters import dt_optitrack as dt
 from utils.parameters import get_betas,betas_path
-import csv
 
 def plot_beta_histogram(bins=50, merge=False):
     _, betas, types = get_betas(betas_path)
