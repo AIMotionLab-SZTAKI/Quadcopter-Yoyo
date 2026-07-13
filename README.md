@@ -72,11 +72,16 @@ Quadcopter-Yoyo/
 │   └── kalman_filter.py            Kalman filter implementation  
 
 ├── measurements/                   Experimental datasets  
-│   ├── data/                       Raw measurements  
-│   ├── archived/                   Archived experiments  
-│   ├── plots/                      Visualization outputs  
-│   └── betas/                      Identified parameters  
-
+│   └──identification/
+|       ├── data/                       Raw measurements  
+│       ├── archived/                   Archived experiments  
+│       ├── plots/                      Visualization outputs  
+│       └── betas/                      Identified parameters
+|   └──real_flights/
+|       ├── h_ddot/                     Applied acceleration  
+│       ├── h_meas/                     Measured drone height  
+│       ├── times/                      Timestamps
+│       └── z_meas/                     Measured yoyo height
 ├── utils/                          Shared utilities  
 │   ├── parameters.py              Global configuration parameters  
 │   ├── support.py                 Helper functions  
