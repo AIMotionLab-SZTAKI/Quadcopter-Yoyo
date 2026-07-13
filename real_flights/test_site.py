@@ -61,7 +61,7 @@ if __name__ == "__main__":
 
     # IP address of the OptiTrack Motive server
     optitrack_ip = "192.168.2.141"
-    #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+    streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
     # ---------------------------------------------------------------------
     # Connect to OptiTrack using the modified libmotioncapture library.
     # This version supports pointCloud, which is essential for your z-filter.
@@ -69,10 +69,10 @@ if __name__ == "__main__":
     mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
 
     # OptiTrack receiver for rigid-body pose streaming
-    #optitrack = OptiTrackReceiver(
-    #    rigid_body_name="bb2",      # must match Motive rigid body name
-    #    hostname="optitrack_ip",    # NOTE: this is a string literal, not the variable
-    #)
+    optitrack = OptiTrackReceiver(
+        rigid_body_name="bb2",      # must match Motive rigid body name
+        hostname="optitrack_ip",    # NOTE: this is a string literal, not the variable
+    )
 
     # Start keyboard listener for emergency landing and start command
     listener = keyboard.Listener(on_press=on_press)
@@ -101,7 +101,7 @@ if __name__ == "__main__":
 
     import matplotlib.pyplot as plt
     import numpy as np
-    #optitrack.start()   # blocks until NatNet connection is ready
+    optitrack.start()   # blocks until NatNet connection is ready
 
     streaming_dt = 0.02  # control loop period (50 Hz)
     start_time = time.time()
@@ -132,7 +132,7 @@ if __name__ == "__main__":
         setpoint = trajectory.evaluate(cur_time - start_time, z, h)
         print(trajectory.status,trajectory.sp)
         #DEBUG_EKF
-        #streamer.send(setpoint)
+        streamer.send(setpoint)
         # Real-time timing control
         next_time += streaming_dt
         cur_time = time.time()
@@ -148,17 +148,17 @@ if __name__ == "__main__":
         if exit_flag:
             for _ in range(int(3 / streaming_dt)):
                 trajectory.status = "emergency"
-                #streamer.send([0.0, 0.0, 0.0, 1.0])
+                streamer.send([0.0, 0.0, 0.0, 1.0])
                 time.sleep(streaming_dt)
             break
 
         # Start yoyo motion when ENTER is pressed
         if start_flag:
             trajectory.start_flag = True
-    #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
+    streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
-    #optitrack.stop()
+    optitrack.stop()
     # Plot debugging outputs
     trajectory.plot_setpints() # DEBUG the correctness of the setpoints
     trajectory.plot_for_filter_calibration() # DEBUG the filter_method
