@@ -60,7 +60,7 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta):
         x_est = filter.step(z[k])
 
         # --- Error (state vagy measurement error is lehet) ---
-        z_pred_model = g(x, L, h, r0, alpha)
+        z_pred_model = g_theta(x, L, h, r0, alpha)
         err.append(np.abs(z_pred_model - z[k]))
 
         # --- Synchronization decision ---
@@ -71,10 +71,10 @@ def closed_loop_validation(z_i, alpha, m, J, r0, beta):
 
         # --- Propagation ---
         if k < len(z) - 1:
-            x_next = rk4_step(x, r0, alpha, m, J)
+            x_next = rk4_step_theta(x, r0, alpha, m, J,0)
 
         # --- Output ---
-        z_pred = g(x, L, h, r0, alpha)
+        z_pred = g_theta(x, L, h, r0, alpha)
         z_dot_pred = x[1] * radius(x[0], r0, alpha)
 
         z_model.append(float(z_pred))
@@ -158,14 +158,14 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta):
         theta, theta_dot = x
 
         # Measurement prediction
-        z_pred = g(x, L, h, r0, alpha)
+        z_pred = g_theta(x, L, h, r0, alpha)
         z_model.append(float(z_pred))
 
         z_dot_model.append(float(theta_dot * radius(theta, r0, alpha)))
 
         # State propagation
         if k < len(z) - 1:
-            x_next = rk4_step(x, r0, alpha, m, J)
+            x_next = rk4_step_theta(x, r0, alpha, m, J,0)
 
             # Collision handling
             if impact(h, z_model[k], L) and toggle:
@@ -276,12 +276,12 @@ def fit_parameters(Z_list):
             x_k = x[:, k]
 
             # --- Measurement model ---
-            z_pred = g(x_k, L, h, r0_var, alpha_var)
+            z_pred = g_theta(x_k, L, h, r0_var, alpha_var)
             total_error += (z_k - z_pred) ** 2
 
             # --- Dynamics ---
             if k < len(z_flat) - 1:
-                x_next = rk4_step(x_k, r0_var, alpha_var, m_var, J_var)
+                x_next = rk4_step_theta(x_k, r0_var, alpha_var, m_var, J_var,0)
 
                 # --- Collision handling ---
                 if k in collision_indices:

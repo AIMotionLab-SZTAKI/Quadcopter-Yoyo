@@ -198,19 +198,31 @@ def compute_theta_dot(z, L, h, r0, alpha):
 # 🔹 DATA LOADING
 # =========================
 
-def load_csv_series(data_dir):
+def load_csv_identification(data_dir):
     """
     Load all CSV files in a directory into a list of numpy arrays.
     """
     files = sorted(f for f in os.listdir(data_dir) if f.endswith(".csv"))
     return [np.loadtxt(os.path.join(data_dir, f)) for f in files]
 
+def load_csv_flight(data_dir):
+    """
+    Load only h_meas.csv and h_ddot.csv from the directory.
+    """
+    h_meas_path = os.path.join(data_dir, "h_meas.csv")
+    h_ddot_path = os.path.join(data_dir, "h_ddot.csv")
+    z_meas_path = os.path.join(data_dir, "z_meas.csv")
+
+    h_meas = np.loadtxt(h_meas_path, delimiter=",")
+    h_ddot = np.loadtxt(h_ddot_path, delimiter=",")
+    z_meas = np.loadtxt(z_meas_path, delimiter=",")
+    return z_meas,h_meas, h_ddot
 
 def load_concave_regions(data_dir):
     """
     Load all concave regions from CSV files in directory.
     """
-    z_list = load_csv_series(data_dir)
+    z_list = load_csv_identification(data_dir)
     regions = []
     for z in z_list:
         regions.extend(get_concave_regions(z))

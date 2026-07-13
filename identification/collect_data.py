@@ -15,7 +15,11 @@ def is_in_roi(point, middle, z_min, z_max, R):
 
 def filter_points(points, middle, z_min, z_max, R):
     return [p[2] for p in points if is_in_roi(p, middle, z_min, z_max, R)]
-
+def measure_z(points, middle, z_min, z_max, R,z_prev=None):
+    candidates=filter_points(points, middle, z_min, z_max, R)
+    if candidates == None and z_prev !=None:
+        candidates=z_prev
+    return np.mean(candidates)
 
 def closest_to_previous(valid_points, prev):
    
@@ -26,7 +30,7 @@ def closest_to_previous(valid_points, prev):
     return np.mean(valid_points)
 
 
-def measure_z(mc, duration, z_ref, middle, z_min, z_max, R):
+def measure_z_identificaion(mc, duration, z_ref, middle, z_min, z_max, R):
     z_values = [z_ref]
 
     start = time.time()

@@ -644,13 +644,13 @@ class Orchestrator:
             self.active_paradigm = self.sinusoidal
             self.T = self.sinusoidal.duration
             self.status = "debug"
-            self.filter.x = self.x[0:4]   # reset EKF state
+            self.filter.x = self.x[0:4]   
         else:
             self.active_paradigm = self.takeoff
             self.T = self.takeoff.T
             self.status = "takeoff"
 
-    def evaluate(self, t, z_meas=0.9, h_meas=1):
+    def evaluate(self, t, z_meas, h_meas):
         """
         Main orchestrator loop executed every control cycle.
         Steps:
@@ -671,7 +671,7 @@ class Orchestrator:
             self.init_orchestrator()
 
         # Emergency check (ACADOS failure or physical instability)
-        if self.ocp_yoyo.acados_error_flag or self.check_emergency():
+        if self.status !="debug" and (self.ocp_yoyo.acados_error_flag or self.check_emergency()):
             self.status = "emergency"
 
         # Normal trajectory evaluation
@@ -848,5 +848,56 @@ class Orchestrator:
 
         plt.suptitle("Difference between measured h, EKF h, and setpoint h")
         plt.show()
+    def plot_for_filter_calibration(self):
+        h_meas_points = np.array(self.h_meas_points)
+        z_meas_points= np.array(self.z_meas_points)
+        setpoints = np.array(self.setpoints)
+        h_ddot = np.array(setpoints[:,2])
+        fig, axs = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
+
+        # Plot measured h minus setpoint h
+        axs[0].plot(self.timestamps,
+                    h_meas_points,
+                    color="tab:blue")
+        axs[0].set_ylabel("h_meas[m]")
+        axs[0].set_xlabel("time [s]")
+        axs[0].grid(True)
+
+        # Plot measured h minus EKF h
+        axs[1].plot(self.timestamps,
+                    z_meas_points,
+                    color="tab:orange")
+        axs[1].set_ylabel("z_meas[m]")
+        axs[1].set_xlabel("time [s]")
+        axs[1].grid(True)
+
+
+         # Plot measured h minus EKF h
+        axs[2].plot(self.timestamps,
+                    h_ddot,
+                    color="tab:orange")
+        axs[2].set_ylabel("h_ddot[m/s^2]")
+        axs[2].set_xlabel("time [s]")
+        axs[2].grid(True)
+
+        plt.suptitle("The measured h and measured z points with the acceleration")
+        plt.show()
+    def save_for_filter_calibration(self):
+        # Create folder if it doesn't exist
+        save_dir = "measurements/real_flights"
+        os.makedirs(save_dir, exist_ok=True)
+
+        h_meas_points = np.array(self.h_meas_points)
+        z_meas_points = np.array(self.z_meas_points)
+        setpoints = np.array(self.setpoints)
+        h_ddot = np.array(setpoints[:,2])
+        np.savetxt(os.path.join(save_dir, "z_meas.csv"), z_meas_points, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "h_meas.csv"), h_meas_points, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "times.csv"), self.timestamps, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "h_ddot.csv"), h_ddot, delimiter=",")
+
+
+
+
 
 

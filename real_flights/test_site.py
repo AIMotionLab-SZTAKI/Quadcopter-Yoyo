@@ -10,7 +10,7 @@ from crazyradio import Crazyradio
 from trajectories import Orchestrator, SinusoidalTrajectory
 
 # Point-cloud filtering function used for z‑estimation
-from identification.collect_data import filter_points
+from identification.collect_data import measure_z
 
 import sys
 
@@ -60,7 +60,7 @@ def on_press(key):
 if __name__ == "__main__":
 
     # IP address of the OptiTrack Motive server
-    #optitrack_ip = "192.168.2.141"
+    optitrack_ip = "192.168.2.141"
     #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
     # ---------------------------------------------------------------------
     # Connect to OptiTrack using the modified libmotioncapture library.
@@ -69,10 +69,10 @@ if __name__ == "__main__":
     mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
 
     # OptiTrack receiver for rigid-body pose streaming
-    optitrack = OptiTrackReceiver(
-        rigid_body_name="bb2",      # must match Motive rigid body name
-        hostname="optitrack_ip",    # NOTE: this is a string literal, not the variable
-    )
+    #optitrack = OptiTrackReceiver(
+    #    rigid_body_name="bb2",      # must match Motive rigid body name
+    #    hostname="optitrack_ip",    # NOTE: this is a string literal, not the variable
+    #)
 
     # Start keyboard listener for emergency landing and start command
     listener = keyboard.Listener(on_press=on_press)
@@ -90,13 +90,13 @@ if __name__ == "__main__":
 
         ekf_debug_flag=True   # Will stream only the SinusoidalTrajectory with
                               # this parameteres: SinusoidalTrajectory(
-                              #  takeoff_duration=3.0,
-                              #  landing_duration=3.0,
-                              #  hover_height=0.6,   # centre altitude [m]
-                              #  amplitude=0.3,      # half-amplitude [m]
-                              #  frequency=0.5,      # oscillation frequency [Hz]
-                              #  num_periods=4,      # number of complete oscillations
-                              #  )
+                              #                    takeoff_duration=3.0,
+                              #                    landing_duration=3.0,
+                              #                    hover_height=0.6,   # centre altitude [m]
+                              #                    amplitude=0.3,      # half-amplitude [m]
+                              #                    frequency=0.5,      # oscillation frequency [Hz]
+                              #                    num_periods=4,      # number of complete oscillations
+                              #                    )
     )
 
     import matplotlib.pyplot as plt
@@ -107,30 +107,31 @@ if __name__ == "__main__":
     start_time = time.time()
     cur_time = start_time
     next_time = start_time
-
+    z_prev=None
     # ---------------------------------------------------------------------
     # Main control loop: runs until trajectory.status becomes "done"
     # ---------------------------------------------------------------------
     while trajectory.status != "done":
 
         # Wait for the next OptiTrack frame
-        #mc.waitForNextFrame()
+        mc.waitForNextFrame()
 
         # Point cloud from OptiTrack (requires modified libmotioncapture)
-        #points = mc.pointCloud
+        points = mc.pointCloud
 
         # Rigid-body position (x, y, z)
-        #h = mc.rigidBodies["bb2"].position
-
+        h = mc.rigidBodies["bb2"].position
+        # DEBUG_YOYO_POSITON
         # Filter the point cloud to estimate z around the drone
-        #z = filter_points(points, [h[0], h[1]], 0, h[2], R=0.1) # filter the point to the yoyo position
+        z = measure_z(points, [h[0], h[1]], 0, h[2] - 0.1, R=0.1, z_prev=None) # filter the point to the yoyo position
                                                                 # ofc the yoyo is expected under the drone
                                                                 # in a cylinder space
-        #h = h[2]  # only keep altitude of the yoyo
-
+        h = h[2]  # only keep altitude of the yoyo
+        z_prev=z
         # Evaluate trajectory: compute next setpoint based on time, height, and filtered z
-        setpoint = trajectory.evaluate(cur_time - start_time, 0.9, 1)
-        print(trajectory.status, setpoint)
+        setpoint = trajectory.evaluate(cur_time - start_time, z, h)
+        print(trajectory.status,trajectory.sp)
+        #DEBUG_EKF
         #streamer.send(setpoint)
         # Real-time timing control
         next_time += streaming_dt
@@ -157,9 +158,9 @@ if __name__ == "__main__":
     #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
-    optitrack.stop()
+    #optitrack.stop()
     # Plot debugging outputs
-    trajectory.plot_setpints()
-    trajectory.plot_filter_outputs()
-    trajectory.plot_filter_error()
-    trajectory.plot_h_meas_vs_setpoint_vs_h_filter()
+    trajectory.plot_setpints() # DEBUG the correctness of the setpoints
+    trajectory.plot_for_filter_calibration() # DEBUG the filter_method
+    #trajectory.plot_filter_outputs()
+    trajectory.save_for_filter_calibration()

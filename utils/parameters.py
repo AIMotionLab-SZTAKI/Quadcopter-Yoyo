@@ -67,8 +67,8 @@ simulation_time=5
 optitrack_ip = "192.168.2.141"
 dt_optitrack=1/120
 grav=9.81
-measurments="mesurments/data"
-
+measurments_identification="measurements/identification/data"
+measurments_flight="measurements/real_flights"
 
 # === Parameters for the measurment
 measurment_time = 10
@@ -123,5 +123,5 @@ def get_betas(data_dir):
     }
 
     return results, betas, types
-betas_path="/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/mesurments/betas"
+betas_path="/home/tomi/AIMotionLab-Virtual/scripts/drone yoyo/measurements/identification/betas"
 results, betas,types= get_betas(betas_path)

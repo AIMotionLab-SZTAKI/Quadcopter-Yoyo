@@ -9,7 +9,7 @@ from identification.preprocess_data import (
     get_final_index
 )
 class EKF:
-    def __init__(self, r0, alpha, m, J, L, dt, beta ,x0=np.array([0.0, 100.0 , 1.213, 0])):
+    def __init__(self, r0, alpha, m, J, L, dt, beta ,x0):
         """
         Extended Kalman Filter for a nonlinear 4‑state system:
         x = [theta, theta_dot, h, h_dot]
@@ -211,25 +211,25 @@ class EKF:
         self.predict(u)
         self.update(z_measurement, h_measurement)
         return self.x.copy()
-    def plot_ekf_results(self, z, h_meas):
+    def plot_ekf_results_identification(self, z_meas, h_meas,h_ddot):
         """
         Visualize EKF predictions vs measurements.
         z: measured spiral position
         h_meas: measured drone height (same length as z)
         """
         # Focus on the interesting drop region
-        self.L = compute_L(z)
-        self.h = compute_h(z)
+        self.L = compute_L(z_meas)
+        self.h = compute_h(z_meas)
 
         # Cut region
-        start = find_drop_region(z)
-        end = get_final_index(z)
+        start = find_drop_region(z_meas)
+        end = get_final_index(z_meas)
 
-        z = z[start:end]
+        z_meas = z_meas[start:end]
         h_meas = h_meas[start:end]
 
         # Initial state
-        theta0 = compute_theta(z[0], self.L, self.h, self.r0, self.alpha)
+        theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
         theta_dot0 = 0.0
         h0 = h_meas[0]
         h_dot0 = 0.0
@@ -244,8 +244,8 @@ class EKF:
         h_meas_list = []
 
         # EKF loop
-        for k in range(len(z)):
-            x_est = self.step(z[k], h_meas[k], 0)
+        for k in range(len(z_meas)):
+            x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
 
             # Predicted measurement (2D)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
@@ -259,7 +259,7 @@ class EKF:
             z_pred_list.append(z_pred)
             h_pred_list.append(h_pred)
             z_dot_pred_list.append(z_dot_pred)
-            z_meas_list.append(z[k])
+            z_meas_list.append(z_meas[k])
             h_meas_list.append(h_meas[k])
 
         # Convert to arrays
@@ -297,3 +297,81 @@ class EKF:
 
         plt.tight_layout()
         plt.show()
+
+    def plot_ekf_results_flight(self, z_meas, h_meas, h_ddot):
+        """
+        Visualize EKF flight results.
+        Figure 1: Measured vs EKF-predicted height (h)
+        Figure 2: Applied acceleration (h_ddot) as a separate plot
+        """
+        
+        # Initial state
+        theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
+        theta_dot0 = 0.0
+        h0 = h_meas[0]
+        h_dot0 = 0.0
+
+        self.x = np.array([theta0, theta_dot0, h0, h_dot0])
+
+       
+        
+        # --- 2) Storage arrays ---
+      
+        h_pred_list = []
+      
+        z_meas_list = []
+        h_meas_list = []
+
+        # --- 3) EKF loop over the flight data ---
+        for k in range(len(h_meas)):
+            
+            x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
+
+            # EKF-predicted measurement (z, h)
+            pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
+            h_pred = pred_vec[1]
+
+
+            # Store results
+            h_pred_list.append(h_pred)
+            z_meas_list.append(z_meas[k])
+            h_meas_list.append(h_meas[k])
+
+        # --- 4) Convert lists to numpy arrays ---
+        h_pred_list = np.array(h_pred_list)
+        h_meas_list = np.array(h_meas_list)
+
+        # Time axis
+        t = np.arange(len(z_meas_list)) * self.dt
+
+        # ============================================================
+        # FIGURE 1 — Height tracking (Measured vs EKF)
+        # ============================================================
+        fig, ax = plt.subplots(2, 1, figsize=(12, 8))
+
+        ax[0].plot(t, h_meas_list, label="Measured h", color="green")
+        ax[0].plot(t, h_pred_list, label="EKF h_pred", color="orange")
+
+        ax[0].set_xlabel("Time [s]")
+        ax[0].set_ylabel("Height [m]")
+        ax[0].set_title("EKF Flight – Height Tracking")
+        ax[0].grid(True)
+        ax[0].legend()
+
+
+        # ============================================================
+        # FIGURE 2 — acceleration (h_ddot)
+        # ============================================================
+
+
+        ax[1].plot(t, h_ddot, label="Applied acceleration (h_ddot)", color="red")
+
+        ax[1].set_xlabel("Time [s]")
+        ax[1].set_ylabel("Acceleration [m/s²]")
+        ax[1].set_title("Applied acceleration Signal")
+        ax[1].grid(True)
+        ax[1].legend()
+
+        plt.tight_layout()
+        plt.show()
+
