@@ -2,31 +2,33 @@
 
 ## Overview
 
-This repository contains the source code developed for the project **Control Design for yoyo Manipulation with a Quadcopter**.
+This repository contains the source code developed for the project **Control Design for Yoyo Manipulation with a Quadcopter**.
 
 The project includes trajectory optimization for a quadcopter–yoyo system, system identification of the yoyo model based on real measurement data, state estimation using Kalman filtering, robustness analysis of the trajectory optimization framework, design and fabrication of the yoyo release mechanism, as well as simulation and validation within the AiMotionLab-Virtual environment.
 
-![Yoyo Drone Demo](yoyo_drone.gif)
-
-
-## Documentation
-Documentation related to the project can be found in the `Documentations` folder:
-
-- **Documentation 1**: Control design and trajectory optimization framework
-- **Documentation 2**: System identification, state estimation, robustness tests, and release mechanism design
-
-
-
 ## Installation
 
-### Prerequisites
+### Step 0: Prerequisites
 
-This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS. The recommended setup is to clone ACADOS inside the AiMotionLab-Virtual directory for seamless integration. For the ideiticiation we used the libmoitoncatpure repostory for skae oft he markekr locmotion.
+This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS. The recommended setup is to clone ACADOS inside the AiMotionLab-Virtual directory for seamless integration.
 
-For system identification and data collection, we extended the OptiTrack/libmotioncapture Python bindings to access individual marker and rigid body data directly from Python.
+For system identification we used the **libmotioncapture** repository to access marker-level motion capture data. The library must be built from source to enable the required Python bindings.
 
-The modification was made in the following file: /PATH_TO_LIBMOITONCAPTURE/libmotioncapture/src/python_bindings.cpp.
-and adds additional Python-accessible properties:
+- AiMotionLab-Virtual:
+  https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual
+
+- ACADOS:
+  https://github.com/acados/acados
+
+For system identification and data collection, we extended the OptiTrack/libmotioncapture Python bindings to access individual marker and rigid body data directly from Python. Therefore, the **libmotioncapture** repository must be built from source.
+
+- libmotioncapture:
+  https://github.com/IMRCLab/libmotioncapture
+
+The modification was made in the following file:
+`/PATH_TO_LIBMOTIONCAPTURE/libmotioncapture/src/python_bindings.cpp`
+
+It adds additional Python-accessible properties:
 
 ```cpp
 py::class_<MotionCapture>(m, "MotionCapture")
@@ -36,18 +38,17 @@ py::class_<MotionCapture>(m, "MotionCapture")
     .def_property_readonly("pointCloud", &MotionCapture::pointCloud);
 ```
 
-This modification is required for the data acquisition pipeline implemented in:
-identification/collect_data.py.
 
 
 
+### Step 1: Clone This Repository
 
-### Clone the repository
+Clone the repository into the `AiMotionLab-Virtual/scripts` directory:
 
-To set up the project, clone it into the scripts directory of AiMotionLab-Virtual:
-
-cd path/to/AiMotionLab-Virtual/scripts  
+```bash
+cd path/to/AiMotionLab-Virtual/scripts
 git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
+```
 
 ## Repository Structure
 
@@ -98,28 +99,3 @@ Documentation related to the project can be found in the `Documentations` folder
 
 - **Documentation 1**: Control design and trajectory optimization framework
 - **Documentation 2**: System identification, state estimation, robustness tests, and release mechanism design
-
-## Installation
-
-### Step 0: Prerequisites
-
-This repository relies heavily on the **AiMotionLab-Virtual** framework. Before proceeding, make sure the following dependencies are properly installed:
-
-- AiMotionLab-Virtual:
-  https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual
-
-- ACADOS:
-  https://github.com/acados/acados
-
-- libmotioncapture:
-  https://github.com/IMRCLab/libmotioncapture
-
-> It is strongly recommended to clone ACADOS inside the `AiMotionLab-Virtual` directory for seamless integration.
-
-### Step 1: Clone This Repository
-
-Clone the repository into the `AiMotionLab-Virtual/scripts` directory:
-
-```bash
-cd path/to/AiMotionLab-Virtual/scripts
-git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
