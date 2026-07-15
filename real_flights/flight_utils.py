@@ -5,8 +5,10 @@ import time
 import queue
 import multiprocessing as mp
 from crazyradio import Crazyradio
-
-
+from identification.collect_data import measure_z
+import sys
+sys.path.insert(0, "/home/tomi/optitrack/libmotioncapture")
+import motioncapture
 
 class RadioStreamer:
     """
@@ -33,15 +35,41 @@ class RadioStreamer:
 
 def _optitrack_worker(q, stop_event, ready_event, rigid_body_name, hostname, system_type):
     """Worker function that runs in a separate process (no GIL contention)."""
-    import motioncapture
+    # Import libmoitoncapture from my 
+    
     mc = motioncapture.connect(system_type, {"hostname": hostname})
     ready_event.set()   # unblock start() in the main process
     while not stop_event.is_set():
         mc.waitForNextFrame()
+
         body = mc.rigidBodies.get(rigid_body_name)
+
+        z = None
+        h = None
+
         if body is not None:
-            p = body.position   # numpy array [x, y, z]
-            q.put((time.time(), float(p[0]), float(p[1]), float(p[2])))
+            bb2 = mc.rigidBodies.get("bb2")
+
+            if bb2 is not None:
+                h = bb2.position
+                z = measure_z(
+                    mc.pointCloud,
+                    [h[0], h[1]],
+                    0,
+                    h[2] - 0.1,
+                    R=0.1
+                )
+
+        if body is not None and z is not None:
+            p = body.position
+            q.put((
+                time.time(),
+                float(p[0]),
+                float(p[1]),
+                float(p[2]),
+                float(z)
+            ))
+
 
 
 class OptiTrackReceiver:
@@ -81,7 +109,7 @@ class OptiTrackReceiver:
         if not connected:
             raise RuntimeError(f"OptiTrack: failed to connect within {connect_timeout}s")
 
-    def stop(self, timeout=5.0):
+    def stop(self, timeout=1.0):
         self._stop_event.set()
         deadline = time.time() + timeout
         while self._process.is_alive() and time.time() < deadline:
@@ -95,10 +123,22 @@ class OptiTrackReceiver:
         # final drain for anything still in the pipe after the process exited
         while True:
             try:
-                self._log.append(self._queue.get_nowait())
+                self._log.append(self._queue.get())
             except queue.Empty:
                 break
+    def _poll_worker_result(self):
 
+        latest = None
+
+        try:
+            while True:
+                _, _, _, body_z, measured_z = self._queue.get_nowait()
+                latest = [measured_z, body_z]
+
+        except queue.Empty:
+            pass
+
+        return latest
     # ------------------------------------------------------------------
     def plot_tracking_error(self, trajectory, t_start):
         """

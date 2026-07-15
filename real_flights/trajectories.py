@@ -20,7 +20,7 @@ from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
-
+## STATUS bit set nulla ha nem repül egyébként meg
 
 def solver_worker(x0, output_q, controller):
     # Background process that solves one OCP segment.
@@ -168,7 +168,7 @@ class OCPYoyoTrajectory:
         vel = float(self.vel_ref(t))
         acc = float(self.acc_ref(t))
 
-        status = 1.0 if t < self.T else 0.0
+        status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status]
 
 
@@ -293,7 +293,7 @@ class SinusoidalTrajectory:
             pos, vel, acc = self._min_jerk(t - self._t2, self.landing_duration,
                                            self.hover_height, 0.0)
 
-        status = 1.0 if t < self._t3 else 0.0
+        status = 1.0 if t < self._t3 else 0.8
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
@@ -386,7 +386,7 @@ class TakeoffTrajectory:
         else:
             pos, vel, acc = self.hover_height, 0.0, 0.0
 
-        status = 1.0 if t < self.T else 0.0
+        status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
@@ -471,7 +471,7 @@ class LandingTrajectory:
         else:
             pos, vel, acc = 0.0, 0.0, 0.0
 
-        status = 1.0 if t < self.T else 0.0
+        status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
@@ -527,7 +527,7 @@ class HoverTrajectory:
         vel = 0.0
         acc = 0.0
 
-        status = 1.0 if t < self.T else 0.0
+        status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status]
 
     # ------------------------------------------------------------------
@@ -614,6 +614,9 @@ class Orchestrator:
         self.z_meas_points = []
         self.h_meas_points = []
 
+
+        self.z_prev=None
+        self.h_prev=None
     def check_emergency(self):
         """
         Detect unsafe physical conditions:
@@ -650,7 +653,7 @@ class Orchestrator:
             self.T = self.takeoff.T
             self.status = "takeoff"
 
-    def evaluate(self, t, z_meas, h_meas):
+    def evaluate(self, t, z_meas_param, h_meas_param):
         """
         Main orchestrator loop executed every control cycle.
         Steps:
@@ -662,10 +665,25 @@ class Orchestrator:
             6. Run EKF update
             7. Return current setpoint
         """
+
+
+        z_meas = self.z_prev
+        h_meas = self.h_prev
+
+        # update if new measurement arrived
+        if z_meas_param is not None:
+            z_meas = z_meas_param
+            self.z_prev = z_meas_param
+
+        if h_meas_param is not None:
+            h_meas = h_meas_param
+            self.h_prev = h_meas_param
         # Log measurements
+        if z_meas is None or h_meas is None:
+            return [0, 0, 0, 1]
         self.z_meas_points.append(z_meas)
         self.h_meas_points.append(h_meas)
-
+       
         # Initialization
         if self.status == "init":
             self.init_orchestrator()
@@ -680,20 +698,19 @@ class Orchestrator:
 
         # TAKEOFF → HOVER
         if self.status == "takeoff":
-            if self.sp[3] == 0:  # segment finished
+            if self.sp[3]<1 and self.sp[3] > 0:  # segment finished
                 self.local_time_begin = t
                 self.status = "hover"
                 self.active_paradigm = self.hover
 
         # HOVER → OCP YOYO
         elif self.status == "hover":
-            if self.sp[3] == 0 and self.start_flag:
+            if (self.sp[3]<1 and self.sp[3] > 0) and self.start_flag:
                 self.local_time_begin = t
                 self.status = "ocp_yoyo"
                 self.active_paradigm = self.ocp_yoyo
                 self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
                 # Start first OCP solve
-                print(self.x)
                 self.ocp_yoyo.start_segment_solve(self.x)
                 self.actual_periods = self.ocp_yoyo.actual_periods
 
@@ -702,20 +719,20 @@ class Orchestrator:
             self.actual_periods = self.ocp_yoyo.actual_periods
 
             # Continue solving next OCP segment
-            if self.sp[3] == 0 and self.actual_periods < self.num_periods:
+            if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods < self.num_periods:
                 self.local_time_begin = t
                 #EKF is used to feedback the controller
                 self.ocp_yoyo.start_segment_solve(self.x)
 
             # All OCP segments completed → landing
-            if self.sp[3] == 0 and self.actual_periods == self.num_periods:
+            if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods == self.num_periods:
                 self.local_time_begin = t
                 self.status = "landing"
                 self.active_paradigm = self.landing
 
         # LANDING → DONE
         elif self.status == "landing":
-            if self.sp[3] == 0:
+            if (self.sp[3]<1 and self.sp[3] > 0):
                 self.status = "done"
                 self.active_paradigm = self.landing
 
@@ -730,7 +747,7 @@ class Orchestrator:
         # DEBUG → sinusoid
         elif self.status == "debug":
             self.active_paradigm = self.sinusoidal
-            if self.sp[3] == 0:
+            if (self.sp[3]<1 and self.sp[3] > 0):
                 self.status = "done"
 
         # EMERGENCY → safe fallback
@@ -745,7 +762,7 @@ class Orchestrator:
                                  [dt_min]])
         self.filter_outputs.append(self.x[0:4])
         self.timestamps.append(t)
-
+        print(f"Time:{t:.4f}, Status:{self.status}, sp:{self.sp}")
         return self.sp
 
     def plot_setpints(self):
