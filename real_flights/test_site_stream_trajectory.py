@@ -4,11 +4,11 @@
 # Optitrack Recivier
 import sys
 import os
-
+import numpy as np
 import time
 from pynput import keyboard
 from crazyradio import Crazyradio
-
+from multiprocessing import shared_memory,Lock
 # Custom trajectory generator and orchestrator for drone/yoyo motion
 from trajectories import Orchestrator
 from identification.collect_data import measure_z
@@ -58,7 +58,10 @@ def on_press(key):
 
 
 if __name__ == "__main__":
-
+    shm = shared_memory.SharedMemory(name="shared_memory",create=True, size=3 * np.dtype(np.float64).itemsize)
+    lock = Lock()
+    data = np.ndarray( (3,), dtype=np.float64, buffer=shm.buf)
+    data[:] = np.nan
     # IP address of the OptiTrack Motive server
     optitrack_ip = "192.168.2.141"
     #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
@@ -67,12 +70,13 @@ if __name__ == "__main__":
     # This version supports pointCloud, which is essential for your z-filter.
     # ---------------------------------------------------------------------
    
-    mc = motioncapture.connect("optitrack", {"hostname": optitrack_ip})
 
     # OptiTrack receiver for rigid-body pose streaming
     optitrack = OptiTrackReceiver(
         rigid_body_name="bb2",      # must match Motive rigid body name
-        hostname=optitrack_ip,    
+        hostname=optitrack_ip,
+        system_type="optitrack",
+        
     )
 
     # Start keyboard listener for emergency landing and start command
@@ -101,7 +105,8 @@ if __name__ == "__main__":
     )
 
 
-    optitrack.start()   # blocks until NatNet connection is ready
+    optitrack.start(shm_name=shm.name,
+        lock=lock,)   # blocks until NatNet connection is ready
 
     streaming_dt = 0.02  # control loop period (50 Hz)
     start_time = time.time()
@@ -110,18 +115,12 @@ if __name__ == "__main__":
     # ---------------------------------------------------------------------
     # Main control loop: runs until trajectory.status becomes "done"
     # ---------------------------------------------------------------------
-   
     while trajectory.status != "done":
        
         # Rigid-body position (x, y, z)
        
-        
-        measurement = optitrack._poll_worker_result()
-
-        if measurement is not None:
-            z, h = measurement
-        else:
-            continue
+       
+        t,z,h = optitrack.get_measurement(shm.name,lock)
         setpoint = trajectory.evaluate(cur_time - start_time, z, h)
         
         #DEBUG_EKF
@@ -151,7 +150,7 @@ if __name__ == "__main__":
     #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
-    #optitrack.stop()
+    optitrack.stop(shm.name)
     # Plot debugging outputs
     trajectory.plot_setpints() # DEBUG the correctness of the setpoints
     trajectory.plot_for_filter_calibration() # DEBUG the filter_method

@@ -580,7 +580,7 @@ class Orchestrator:
             hover_height=0.6,
             amplitude=0.3,
             frequency=0.5,
-            num_periods=4
+            num_periods=10
         )
 
         # Initial orchestrator state
@@ -680,6 +680,7 @@ class Orchestrator:
             self.h_prev = h_meas_param
         # Log measurements
         if z_meas is None or h_meas is None:
+            print("Previous measurements and current measurements are both None.")
             return [0, 0, 0, 1]
         self.z_meas_points.append(z_meas)
         self.h_meas_points.append(h_meas)
