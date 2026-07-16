@@ -10,7 +10,7 @@ The project includes trajectory optimization for a quadcopter–yoyo system, sys
 
 ### Step 0: Prerequisites
 
-This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS. The recommended setup is to clone ACADOS inside the AiMotionLab-Virtual directory for seamless integration.
+This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS.
 
 For system identification we used the **libmotioncapture** repository to access marker-level motion capture data. The library must be built from source to enable the required Python bindings.
 
@@ -43,10 +43,9 @@ py::class_<MotionCapture>(m, "MotionCapture")
 
 ### Step 1: Clone This Repository
 
-Clone the repository into the `AiMotionLab-Virtual/scripts` directory:
+Clone the repository:
 
 ```bash
-cd path/to/AiMotionLab-Virtual/scripts
 git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
 ```
 
