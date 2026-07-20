@@ -8,17 +8,40 @@ The project includes trajectory optimization for a quadcopter–yoyo system, sys
 
 ## Installation
 
-### Step 0: Prerequisites
 
-This repository relies heavily on the AiMotionLab-Virtual framework. Before proceeding, ensure that it is properly installed together with ACADOS.
 
-For system identification we used the **libmotioncapture** repository to access marker-level motion capture data. The library must be built from source to enable the required Python bindings.
+### Step 1: Clone This Repository
 
-- AiMotionLab-Virtual:
-  https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual
+Clone the repository:
 
-- ACADOS:
-  https://github.com/acados/acados
+```bash
+git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
+```
+
+Create and activate a Python virtual environment:
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+```
+
+> **Note:** It is recommended to use a dedicated Python virtual environment to avoid dependency conflicts.
+
+### Step 2: Prerequisites
+
+This repository depends heavily on the **AiMotionLab-Virtual** framework. Before proceeding, make sure that both **AiMotionLab-Virtual** and **ACADOS** are installed correctly.
+
+#### AiMotionLab-Virtual
+
+- Repository: https://github.com/AIMotionLab-SZTAKI/AIMotionLab-Virtual
+
+#### ACADOS
+
+- Repository: https://github.com/acados/acados
+- Installation Guide: https://docs.acados.org/installation/index.html
+
+> **Note:** ACADOS must be built from source. Follow the official installation guide to build the library, configure the required environment variables, and enable the Python interface, which is required by this project.
+
 
 For system identification and data collection, we extended the OptiTrack/libmotioncapture Python bindings to access individual marker and rigid body data directly from Python. Therefore, the **libmotioncapture** repository must be built from source.
 
@@ -38,16 +61,8 @@ py::class_<MotionCapture>(m, "MotionCapture")
     .def_property_readonly("pointCloud", &MotionCapture::pointCloud);
 ```
 
+And then you sohuld build the libmoitoncapture from source.
 
-
-
-### Step 1: Clone This Repository
-
-Clone the repository:
-
-```bash
-git clone https://github.com/AIMotionLab-SZTAKI/Quadcopter-Yoyo.git
-```
 
 ## Repository Structure
 
