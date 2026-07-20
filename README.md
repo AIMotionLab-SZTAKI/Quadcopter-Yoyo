@@ -42,16 +42,19 @@ This repository depends heavily on the **AiMotionLab-Virtual** framework. Before
 
 > **Note:** ACADOS must be built from source. Follow the official installation guide to build the library, configure the required environment variables, and enable the Python interface, which is required by this project.
 
+#### libmotioncapture
 
-For system identification and data collection, we extended the OptiTrack/libmotioncapture Python bindings to access individual marker and rigid body data directly from Python. Therefore, the **libmotioncapture** repository must be built from source.
+For system identification and data collection, this project requires a modified version of **libmotioncapture**. The Python bindings were extended to expose individual rigid body and marker (point cloud) data directly from Python. Therefore, **libmotioncapture** must also be built from source.
 
-- libmotioncapture:
-  https://github.com/IMRCLab/libmotioncapture
+- Repository: https://github.com/IMRCLab/libmotioncapture
 
-The modification was made in the following file:
-`/PATH_TO_LIBMOTIONCAPTURE/libmotioncapture/src/python_bindings.cpp`
+Modify the following file:
 
-It adds additional Python-accessible properties:
+```text
+/PATH_TO_LIBMOTIONCAPTURE/libmotioncapture/src/python_bindings.cpp
+```
+
+Add the following properties to the `MotionCapture` Python bindings:
 
 ```cpp
 py::class_<MotionCapture>(m, "MotionCapture")
@@ -61,7 +64,7 @@ py::class_<MotionCapture>(m, "MotionCapture")
     .def_property_readonly("pointCloud", &MotionCapture::pointCloud);
 ```
 
-And then you sohuld build the libmoitoncapture from source.
+> **Note:** After applying the modifications, rebuild and reinstall **libmotioncapture** from source so that the updated Python bindings become available.
 
 
 ## Repository Structure
