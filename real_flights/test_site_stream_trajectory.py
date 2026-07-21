@@ -44,7 +44,7 @@ def on_press(key):
         if key == keyboard.Key.space:
             print("Spacebar pressed. Entering emergency landing...")
             exit_flag = True
-            return False  # stop keyboard listener
+            return True  # stop keyboard listener
     except Exception as e:
         print(f"Error: {e}")
 
@@ -64,7 +64,7 @@ if __name__ == "__main__":
     data[:] = np.nan
     # IP address of the OptiTrack Motive server
     optitrack_ip = "192.168.2.141"
-    #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+    streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
     # ---------------------------------------------------------------------
     # Connect to OptiTrack using the modified libmotioncapture library.
     # This version supports pointCloud, which is essential for your z-filter.
@@ -91,7 +91,7 @@ if __name__ == "__main__":
         hover_duration=1.0,
         landing_duration=3.0,
         hover_height=1.0,     # desired hover altitude [m]
-        num_periods=2,        # number of yoyo oscillations
+        num_periods=3,        # number of yoyo oscillations
 
         ekf_debug_flag=True   # Will stream only the SinusoidalTrajectory with
                               # this parameteres: SinusoidalTrajectory(
@@ -117,14 +117,12 @@ if __name__ == "__main__":
     # ---------------------------------------------------------------------
     while trajectory.status != "done":
        
-        # Rigid-body position (x, y, z)
        
        
         t,z,h = optitrack.get_measurement(shm.name,lock)
         setpoint = trajectory.evaluate(cur_time - start_time, z, h)
         
-        #DEBUG_EKF
-        #streamer.send(setpoint)
+        streamer.send(setpoint)
         # Real-time timing control
         next_time += streaming_dt
         cur_time = time.time()
@@ -136,18 +134,13 @@ if __name__ == "__main__":
             print("Could not be evaluated in real-time")
             next_time += streaming_dt
 
-        # Emergency landing sequence
+        # Start emergency landing when SPACE is pressed
         if exit_flag:
-            for _ in range(int(3 / streaming_dt)):
-                trajectory.status = "emergency"
-                #streamer.send([0.0, 0.0, 0.0, 1.0])
-                time.sleep(streaming_dt)
-            break
-
+            trajectory.emergency_flag = True
         # Start yoyo motion when ENTER is pressed
         if start_flag:
             trajectory.start_flag = True
-    #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
+    streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
     optitrack.stop(shm.name)

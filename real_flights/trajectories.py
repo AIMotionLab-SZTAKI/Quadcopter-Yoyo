@@ -15,18 +15,16 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min
+from utils.parameters import N ,params,dt_min,x0_val
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
-## STATUS bit set nulla ha nem repül egyébként meg
 
 def solver_worker(x0, output_q, controller):
     # Background process that solves one OCP segment.
     # Runs ACADOS with initial state x0 and returns pos/vel/acc splines.
 
-    print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
     controller.x0_val = x0
 
     try:
@@ -461,7 +459,7 @@ class LandingTrajectory:
             [pos_ref, vel_ref, acc_ref, status]
         """
         t = max(0.0, min(t, self.T))
-
+        print(t)
         # Landing phase → minimum‑jerk descent
         if t <= self.T:
             pos, vel, acc = self._min_jerk(
@@ -607,6 +605,7 @@ class Orchestrator:
 
         # Flags
         self.start_flag = False           # external trigger to start OCP
+        self.emergency_flag = False       # exeternal trigger to emergency landing
         self.debug_flag = ekf_debug_flag  # use sinusoid instead of OCP
         self.sp = None                    # last setpoint
 
@@ -641,7 +640,7 @@ class Orchestrator:
         """
         Initialize the first active trajectory:
             - Debug mode → sinusoidal trajectory
-            - Normal mode → minimum‑jerk takeoff
+            - Normal mode → minimum‑jerk takeoff, and OCP
         """
         if self.debug_flag:
             self.active_paradigm = self.sinusoidal
@@ -660,13 +659,13 @@ class Orchestrator:
             1. Log measurements
             2. Initialize if needed
             3. Check emergency conditions
-            4. Evaluate active trajectory (unless emergency)
+            4. Evaluate active trajectory 
             5. Run state transitions
             6. Run EKF update
             7. Return current setpoint
         """
 
-
+        
         z_meas = self.z_prev
         h_meas = self.h_prev
 
@@ -680,22 +679,27 @@ class Orchestrator:
             self.h_prev = h_meas_param
         # Log measurements
         if z_meas is None or h_meas is None:
+            # This happens only int the very first iteration
             print("Previous measurements and current measurements are both None.")
             return [0, 0, 0, 1]
         self.z_meas_points.append(z_meas)
         self.h_meas_points.append(h_meas)
-       
         # Initialization
         if self.status == "init":
             self.init_orchestrator()
 
+        
+        self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
         # Emergency check (ACADOS failure or physical instability)
-        if self.status !="debug" and (self.ocp_yoyo.acados_error_flag or self.check_emergency()):
+        if self.status!="emergency" and (self.status !="debug" and (self.ocp_yoyo.acados_error_flag or self.check_emergency()) or self.emergency_flag):
             self.status = "emergency"
+            self.local_time_begin = t
+            self.active_paradigm = self.landing
+            
+            self.active_paradigm.hover_height=self.x[2]
+            
 
-        # Normal trajectory evaluation
-        if self.status != "emergency":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
+        
 
         # TAKEOFF → HOVER
         if self.status == "takeoff":
@@ -705,13 +709,17 @@ class Orchestrator:
                 self.active_paradigm = self.hover
 
         # HOVER → OCP YOYO
+        # Start first OCP solve
         elif self.status == "hover":
             if (self.sp[3]<1 and self.sp[3] > 0) and self.start_flag:
                 self.local_time_begin = t
                 self.status = "ocp_yoyo"
                 self.active_paradigm = self.ocp_yoyo
-                self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-                # Start first OCP solve
+                
+                # TODO
+                #self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                #THIS IS FOR ONLY THE OFFLINE DEUBG
+                self.x=x0_val
                 self.ocp_yoyo.start_segment_solve(self.x)
                 self.actual_periods = self.ocp_yoyo.actual_periods
 
@@ -719,28 +727,38 @@ class Orchestrator:
         elif self.status == "ocp_yoyo":
             self.actual_periods = self.ocp_yoyo.actual_periods
 
-            # Continue solving next OCP segment
+            # Continue solving next OCP segment 
+            # TODO: This is not a good conditon in real flight.
+            # The output of EKF filter will decide when the
+            # nect cycle begins not the sp, it is need to be REVISITED
             if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods < self.num_periods:
                 self.local_time_begin = t
                 #EKF is used to feedback the controller
                 self.ocp_yoyo.start_segment_solve(self.x)
-
+            
             # All OCP segments completed → landing
+            # TODO
+            # The problem is the same as the previous if condition
             if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods == self.num_periods:
                 self.local_time_begin = t
                 self.status = "landing"
                 self.active_paradigm = self.landing
+                self.active_paradigm.hover_height=self.x[2]
 
         # LANDING → DONE
         elif self.status == "landing":
             if (self.sp[3]<1 and self.sp[3] > 0):
                 self.status = "done"
-                self.active_paradigm = self.landing
+               
 
-                # Extend landing duration for stable ground contact
-                self.active_paradigm.hover_height = 0
-                self.active_paradigm.T = 600
-
+        # We are doing an emergency landing if
+        # the SPACE is pressed or the emergency conditions are met
+        elif self.status =="emergency":
+            
+            if(self.sp[3] < 1 and self.sp[3] > 0):
+                self.status = "done"
+              
+                
         # DONE → idle setpoint
         elif self.status == "done":
             self.sp = [0, 0, 0, 1]
@@ -751,16 +769,20 @@ class Orchestrator:
             if (self.sp[3]<1 and self.sp[3] > 0):
                 self.status = "done"
 
-        # EMERGENCY → safe fallback
-        elif self.status == "emergency":
-            self.sp = [1, 0, 0, 1]
+
 
         # Log setpoint and EKF output
         self.setpoints.append(self.sp)
        
-        # EKF is used to feedback the controller
-        self.x = np.concatenate([np.array(self.filter.step(z_meas, h_meas, self.sp[2])).flatten(),
-                                 [dt_min]])
+       
+        # TODO
+        # Ofc the real feedback  is the output of the EKF
+        #self.x = np.concatenate([np.array(self.filter.step(z_meas, h_meas, self.sp[2])).flatten(),
+        #                            [dt_min]])
+         
+        # Emulate of the real feedback
+        self.x=np.array([0,80,0.8,0,dt_min])
+        
         self.filter_outputs.append(self.x[0:4])
         self.timestamps.append(t)
         print(f"Time:{t:.4f}, Status:{self.status}, sp:{self.sp}")

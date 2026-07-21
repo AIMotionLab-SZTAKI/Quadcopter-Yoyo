@@ -37,41 +37,73 @@ class RadioStreamer:
 
 
 
-def _optitrack_worker(mc,shm_name,lock, stop_event, ready_event, rigid_body_name="bb2"): 
-       
-        shm = shared_memory.SharedMemory(name=shm_name)
+def _optitrack_worker(mc, shm_name, lock, stop_event, ready_event, rigid_body_name="bb2"):
+    """
+    Background process that continuously receives OptiTrack data and
+    publishes the latest measurement through shared memory.
+
+    Shared memory layout:
+        data[0] = timestamp
+        data[1] = measured z distance
+        data[2] = drone height (h)
+    """
+
+    # Attach to the existing shared-memory block created by the parent process.
+    shm = shared_memory.SharedMemory(name=shm_name)
+
+    try:
+        # Create a NumPy view of the shared memory.
         data = np.ndarray(
             (3,),
             dtype=np.float64,
             buffer=shm.buf
         )
-        
+
+        # Notify the parent process that the worker is ready.
         ready_event.set()
-        
+
+        # Receive OptiTrack frames until shutdown is requested.
         while not stop_event.is_set():
 
+            # Wait for the next OptiTrack frame.
             mc.waitForNextFrame()
+
             body = mc.rigidBodies.get(rigid_body_name)
             bb2 = mc.rigidBodies.get("bb2")
+
+            # Skip this frame if the tracked body is not available.
             if body is None or bb2 is None:
                 continue
+
             h = bb2.position
+
+            # Estimate the string endpoint from the point cloud
+            # around the current drone position.
             z = measure_z(
                 mc.pointCloud,
                 [h[0], h[1]],
                 0,
-                h[2]-0.1,
+                h[2] - 0.1,
                 R=0.1
             )
-            
+
+            # Atomically publish the newest measurement.
             with lock:
                 data[0] = time.time()
                 data[1] = z
                 data[2] = h[2]
+
+    finally:
+        # Detach from the shared memory segment.
         shm.close()
 
 class OptiTrackReceiver:
+    """
+    High-level interface for receiving OptiTrack measurements.
 
+    The receiver runs the OptiTrack client in a separate process and
+    exposes the latest measurement through shared memory.
+    """
     def __init__(self, rigid_body_name, hostname, system_type="optitrack"):
         self.mc = motioncapture.connect(system_type, {"hostname": hostname})
         self.rigid_body_name = rigid_body_name
@@ -80,7 +112,16 @@ class OptiTrackReceiver:
         self._stop_event = mp.Event()
         self._ready_event = mp.Event()
 
-        
+    """
+    Return the latest OptiTrack measurement.
+
+    Returns:
+        [timestamp, z, h]
+
+    If no measurement has been received yet:
+        [None, None, None]
+    """
+
     def get_measurement(self, shm_name, lock):
         if self._process.is_alive():
             shm = shared_memory.SharedMemory(name=shm_name)
