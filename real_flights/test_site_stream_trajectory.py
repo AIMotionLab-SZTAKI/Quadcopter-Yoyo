@@ -89,11 +89,11 @@ if __name__ == "__main__":
     trajectory = Orchestrator(
         takeoff_duration=3.0,
         hover_duration=1.0,
-        landing_duration=3.0,
+        landing_duration=10.0,
         hover_height=1.0,     # desired hover altitude [m]
         num_periods=3,        # number of yoyo oscillations
 
-        ekf_debug_flag=True   # Will stream only the SinusoidalTrajectory with
+        ekf_debug_flag=False  # Will stream only the SinusoidalTrajectory with
                               # this parameteres: SinusoidalTrajectory(
                               #                    takeoff_duration=3.0,
                               #                    landing_duration=3.0,
@@ -136,7 +136,8 @@ if __name__ == "__main__":
 
         # Start emergency landing when SPACE is pressed
         if exit_flag:
-            trajectory.emergency_flag = True
+            trajectory.emergency_flag=True
+       
         # Start yoyo motion when ENTER is pressed
         if start_flag:
             trajectory.start_flag = True
@@ -148,4 +149,6 @@ if __name__ == "__main__":
     trajectory.plot_setpints() # DEBUG the correctness of the setpoints
     trajectory.plot_for_filter_calibration() # DEBUG the filter_method
     #trajectory.plot_filter_outputs()
+    trajectory.plot_ocp_data()
     trajectory.save_for_filter_calibration()
+    trajectory.save_for_real_flight_ocp()

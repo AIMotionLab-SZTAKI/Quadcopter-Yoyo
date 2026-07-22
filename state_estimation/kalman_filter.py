@@ -62,7 +62,7 @@ class EKF:
         # Larger values → EKF trusts measurements more.
         # Smaller values → EKF trusts its model more.
         self.P = np.diag([
-            1e-6,   # theta uncertainty (small)
+            1e-8,   # theta uncertainty (small)
             1e-8,   # theta_dot uncertainty (small)
             1e-5,   # h uncertainty (slightly larger)
             1e-2    # h_dot uncertainty
@@ -74,13 +74,15 @@ class EKF:
         self.Q = np.diag([
             1e-5,   # theta process noise
             1e-5,   # theta_dot process noise
-            1e-9,   # h process noise (very small)
-            1e-9    # h_dot process noise (very small)
+            1e-6,   # h process noise (very small)
+            1e-6    # h_dot process noise (very small)
         ])
 
         # Measurement noise covariance R
         # Two measurements: z and h
-        self.R = np.diag([1e-6, 1e-6])
+        # The measurement of the h is more accurate
+        # (rigidbody vs filtered pointcloud)
+        self.R = np.diag([5e-7, 1e-8])
 
         # Identity matrix for covariance update
         self.I = np.eye(4)
@@ -246,12 +248,12 @@ class EKF:
         # EKF loop
         for k in range(len(z_meas)):
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
-
+            
             # Predicted measurement (2D)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             z_pred = pred_vec[0]
             h_pred = pred_vec[1]
-
+            
             # Predicted z_dot
             z_dot_pred = x_est[1] * radius(x_est[0], self.r0, self.alpha)
 
@@ -330,8 +332,7 @@ class EKF:
             # EKF-predicted measurement (z, h)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             h_pred = pred_vec[1]
-
-
+            
             # Store results
             h_pred_list.append(h_pred)
             z_meas_list.append(z_meas[k])

@@ -16,7 +16,7 @@ from utils.parameters import dt_optitrack as dt
 # ================================================================
 
 # --- 1A: CasADi controller (optional) ---
-#C_Cas = Controller_CasAdi(x0_val, x0_init, N, params)
+C_Cas = Controller_CasAdi(x0_val, x0_init, N, params)
 
 # --- 1B: ACADOS controller (main) ---
 #C_Ac = Controller_Acados(x0_val, N, params)
@@ -70,7 +70,7 @@ f.plot_ekf_results_flight(z_meas,h_meas,h_ddot)
 # ================================================================
 
 # --- 5A: Load beta statistics ---
-stats, betas, types = get_betas("./measurements/identification/betas")
+#stats, betas, types = get_betas("./measurements/identification/betas")
 
 
 # ================================================================
