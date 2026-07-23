@@ -209,9 +209,9 @@ def load_csv_flight(data_dir):
     """
     Load only h_meas.csv and h_ddot.csv from the directory.
     """
-    h_meas_path = os.path.join(data_dir, "h_meas.csv")
-    h_ddot_path = os.path.join(data_dir, "h_ddot.csv")
-    z_meas_path = os.path.join(data_dir, "z_meas.csv")
+    h_meas_path = os.path.join(data_dir+"/EKF_flight/", "h_meas.csv")
+    h_ddot_path = os.path.join(data_dir+"/EKF_flight/", "h_ddot.csv")
+    z_meas_path = os.path.join(data_dir+"/EKF_flight/", "z_meas.csv")
 
     h_meas = np.loadtxt(h_meas_path, delimiter=",")
     h_ddot = np.loadtxt(h_ddot_path, delimiter=",")
