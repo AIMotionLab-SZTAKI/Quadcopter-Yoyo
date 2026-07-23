@@ -20,6 +20,9 @@ from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
+import subprocess
+PASSWORD = "2525"
+
 
 def solver_worker(x0, output_q, controller):
     # Background process that solves one OCP segment.
@@ -168,7 +171,7 @@ class OCPYoyoTrajectory:
         acc = float(self.acc_ref(t))
 
         status = 1.0 if t < self.T else 0.8
-        return [pos, vel, acc, status]
+        return [pos, vel, acc, status ,0]
 
 
 
@@ -293,7 +296,7 @@ class SinusoidalTrajectory:
                                            self.hover_height, 0.0)
 
         status = 1.0 if t < self._t3 else 0.8
-        return [pos, vel, acc, status]
+        return [pos, vel, acc, status,0]
 
     # ------------------------------------------------------------------
     def plot(self, dt=0.01):
@@ -386,7 +389,7 @@ class TakeoffTrajectory:
             pos, vel, acc = self.hover_height, 0.0, 0.0
 
         status = 1.0 if t < self.T else 0.8
-        return [pos, vel, acc, status]
+        return [pos, vel, acc, status,0]
 
     # ------------------------------------------------------------------
     def plot_segment(self, dt=0.01):
@@ -471,31 +474,9 @@ class LandingTrajectory:
             pos, vel, acc = 0.0, 0.0, 0.0
 
         status = 1.0 if t < self.T else 0.8
-        return [pos, vel, acc, status]
+        return [pos, vel, acc, status,0]
 
-    # ------------------------------------------------------------------
-    def plot_segment(self, dt=0.01):
-        """
-        Plot position, velocity, and acceleration over time.
-        """
-        import numpy as np
-        import matplotlib.pyplot as plt
-
-        times = np.arange(0.0, self.T + dt, dt)
-        results = np.array([self.evaluate(t) for t in times])
-
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle("Landing Trajectory")
-        plt.tight_layout()
-        plt.show()
+   
 
 
 class HoverTrajectory:
@@ -513,7 +494,7 @@ class HoverTrajectory:
         self.hover_height = hover_height
 
     # ------------------------------------------------------------------
-    def evaluate(self, t):
+    def evaluate(self, t,release_flag=0):
         """
         Evaluate the hover trajectory at time t.
 
@@ -527,31 +508,9 @@ class HoverTrajectory:
         acc = 0.0
 
         status = 1.0 if t < self.T else 0.8
-        return [pos, vel, acc, status]
+        return [pos, vel, acc, status,release_flag]
 
-    # ------------------------------------------------------------------
-    def plot_segment(self, dt=0.01):
-        """
-        Plot position, velocity, and acceleration over time.
-        """
-        import numpy as np
-        import matplotlib.pyplot as plt
-
-        times = np.arange(0.0, self.T + dt, dt)
-        results = np.array([self.evaluate(t) for t in times])
-
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle("Hover Trajectory")
-        plt.tight_layout()
-        plt.show()
+   
 class Orchestrator:
     """
     High‑level trajectory state machine controlling the full vertical motion:
@@ -685,7 +644,7 @@ class Orchestrator:
         if z_meas is None or h_meas is None:
             # This happens only int the very first iteration
             print("Previous measurements and current measurements are both None.")
-            return [0, 0, 0, 1]
+            return [0, 0, 0, 1, 0]
         self.z_meas_points.append(z_meas)
         self.h_meas_points.append(h_meas)
         # Initialization based on the debuging mode
@@ -719,6 +678,7 @@ class Orchestrator:
         elif self.status == "hover":
             self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
             if (self.sp[3]<1 and self.sp[3] > 0) and self.start_flag:
+                self.sp = self.active_paradigm.evaluate(t - self.local_time_begin, 1)
                 self.local_time_begin = t
                 self.status = "ocp_yoyo"
                 self.active_paradigm = self.ocp_yoyo
@@ -774,7 +734,7 @@ class Orchestrator:
                 
         # DONE → idle setpoint
         elif self.status == "done":
-            self.sp = [0, 0, 0, 1]
+            self.sp = [0, 0, 0, 1, 0]
 
         # DEBUG → sinusoid
         elif self.status == "debug":
