@@ -20,8 +20,6 @@ from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
-import subprocess
-PASSWORD = "2525"
 
 
 def solver_worker(x0, output_q, controller):
@@ -262,7 +260,8 @@ class SinusoidalTrajectory:
         self._t2 = takeoff_duration + self._sine_duration
         self._t3 = takeoff_duration + self._sine_duration + landing_duration
         self.duration = self._t3
-
+        self.servo_flag=0
+        self.toggle=True
     # ------------------------------------------------------------------
     @staticmethod
     def _min_jerk(t, T, h0, h1):
@@ -282,10 +281,15 @@ class SinusoidalTrajectory:
     def evaluate(self, t):
         """Return [pos_ref, vel_ref, acc_ref, status] at trajectory time t [s]."""
         t = max(0.0, min(t, self._t3))
-
+        
         if t <= self._t1:
             pos, vel, acc = self._min_jerk(t, self.takeoff_duration, 0.0, self.hover_height)
         elif t <= self._t2:
+            if self.toggle:
+                self.servo_flag=1
+                self.toggle=False
+            else:
+                self.servo_flag=0            
             ts   = t - self._t1
             w    = 2.0 * math.pi * self.frequency
             pos  = self.hover_height + self.amplitude * math.sin(w * ts)
@@ -296,7 +300,7 @@ class SinusoidalTrajectory:
                                            self.hover_height, 0.0)
 
         status = 1.0 if t < self._t3 else 0.8
-        return [pos, vel, acc, status,0]
+        return [pos, vel, acc, status,self.servo_flag]
 
     # ------------------------------------------------------------------
     def plot(self, dt=0.01):
@@ -320,6 +324,7 @@ class SinusoidalTrajectory:
                      f"N={self.num_periods})")
         plt.tight_layout()
         plt.show()
+
 
 class TakeoffTrajectory:
     """
@@ -463,7 +468,6 @@ class LandingTrajectory:
             [pos_ref, vel_ref, acc_ref, status]
         """
         t = max(0.0, min(t, self.T))
-        print(t)
         # Landing phase → minimum‑jerk descent
         if t <= self.T:
             pos, vel, acc = self._min_jerk(
@@ -524,7 +528,7 @@ class Orchestrator:
     """
 
     def __init__(self, takeoff_duration, hover_duration, landing_duration,
-                 hover_height, num_periods, ekf_debug_flag=True):
+                 hover_height, num_periods, debug_flag=True):
         # Predefined trajectory primitives
         self.takeoff   = TakeoffTrajectory(takeoff_duration, hover_height)
         self.hover     = HoverTrajectory(hover_duration, hover_height)
@@ -566,7 +570,7 @@ class Orchestrator:
         # Flags
         self.start_flag = False           # external trigger to start OCP
         self.emergency_flag = False       # exeternal trigger to emergency landing
-        self.debug_flag = ekf_debug_flag  # use sinusoid instead of OCP
+        self.debug_flag = debug_flag  # use sinusoid instead of OCP
         self.sp = None                    # last setpoint
 
         # Measurement logs
@@ -580,14 +584,8 @@ class Orchestrator:
         self.ocp_timestamps=[]
         self.z_prev=None
         self.h_prev=None
-    def check_emergency(self):
-        """
-        Detect unsafe physical conditions:
-            - h > 2 m (too high)
-            - z < 0.1 m (string slack / invalid geometry)
-            - commanded height sp[0] > 2 m
-        If no setpoint exists yet (sp=None), only state-based checks are used.
-        """
+    def _check_emergency_by_state(self):
+
         if self.sp is None:
             return (
                 self.x[2] > 2 or
@@ -600,35 +598,13 @@ class Orchestrator:
                 self.sp[0] > 2
             )
 
-    def init_orchestrator(self):
-        """
-        Initialize the first active trajectory:
-            - Debug mode → sinusoidal trajectory
-            - Normal mode → minimum‑jerk takeoff, and OCP
-        """
-        if self.debug_flag:
-            self.active_paradigm = self.sinusoidal
-            self.T = self.sinusoidal.duration
-            self.status = "debug"
-            self.filter.x = self.x[0:4]   
-        else:
-            self.active_paradigm = self.takeoff
-            self.T = self.takeoff.T
-            self.status = "takeoff"
+    def _init_orchestrator(self):
 
-    def evaluate(self, t, z_meas_param, h_meas_param):
-        """
-        Main orchestrator loop executed every control cycle.
-        Steps:
-            1. Log measurements
-            2. Initialize if needed
-            3. Check emergency conditions
-            4. Evaluate active trajectory 
-            5. Run state transitions
-            6. Run EKF update
-            7. Return current setpoint
-        """
-
+     
+        self.active_paradigm = self.takeoff
+        self.T = self.takeoff.T
+        self.status = "takeoff"
+    def _log_measurements(self,z_meas_param, h_meas_param,t):
         z_meas = self.z_prev
         h_meas = self.h_prev
 
@@ -641,33 +617,30 @@ class Orchestrator:
             h_meas = h_meas_param
             self.h_prev = h_meas_param
         # Log measurements
-        if z_meas is None or h_meas is None:
-            # This happens only int the very first iteration
-            print("Previous measurements and current measurements are both None.")
-            return [0, 0, 0, 1, 0]
-        self.z_meas_points.append(z_meas)
-        self.h_meas_points.append(h_meas)
-        # Initialization based on the debuging mode
-        if self.status == "init":
-            self.init_orchestrator()
-       
+
         
-        
-        # Emergency check (ACADOS failure or physical instability)
-        # The first part is needed because we would set always the landing parameters
-        if self.status!="emergency"  and (self.status !="debug" and (self.ocp_yoyo.acados_error_flag or self.check_emergency()) or self.emergency_flag):
+        if z_meas is not None and h_meas is not None:
+            self.z_meas_points.append(z_meas)
+            self.h_meas_points.append(h_meas)
+            self.timestamps.append(t)
+        return z_meas,h_meas
+    def _check_emergency(self,t):
+        if self.status!="emergency"  and (self.status !="debug" and
+            (self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state()) or
+              self.emergency_flag):
             self.status = "emergency"
             self.local_time_begin = t
             self.active_paradigm = self.landing
             self.active_paradigm.T=6
             self.active_paradigm.hover_height=self.x[2]
+    def _update_orchestrator_state_machine(self,t,z_meas,h_meas):
+        
             
 
         
 
         # TAKEOFF → HOVER
         if self.status == "takeoff":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
             if self.sp[3]<1 and self.sp[3] > 0:  # segment finished
                 self.local_time_begin = t
                 self.status = "hover"
@@ -676,25 +649,37 @@ class Orchestrator:
         # HOVER → OCP YOYO
         # Start first OCP solve
         elif self.status == "hover":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
             if (self.sp[3]<1 and self.sp[3] > 0) and self.start_flag:
-                self.sp = self.active_paradigm.evaluate(t - self.local_time_begin, 1)
                 self.local_time_begin = t
-                self.status = "ocp_yoyo"
-                self.active_paradigm = self.ocp_yoyo
-                
-                # TODO
                 self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-                #THIS IS FOR ONLY THE OFFLINE DEUBG
+                self.status = "hover_release"
+                self.hover.T=0.5005
+                self.active_paradigm = self.hover
+                # Only for simualtion
+                self.sp[-1]=1
                 self.x=x0_val
-                print(x0_val)
+                if not self.debug_flag:
+                    self.ocp_yoyo.start_segment_solve(self.x)
+                    self.actual_periods = self.ocp_yoyo.actual_periods
                 
-                self.ocp_yoyo.start_segment_solve(self.x)
-                self.actual_periods = self.ocp_yoyo.actual_periods
+
+        elif self.status =="hover_release":
+            self.sp[-1]=0
+            if  (self.sp[3]<1 and self.sp[3] > 0):
+                self.local_time_begin = t
+                if not self.debug_flag:
+                    self.status = "ocp_yoyo"
+                    
+                    self.active_paradigm = self.ocp_yoyo
+                else:
+                    self.status="debug"
+                    self.active_paradigm =self.hover
+                    self.active_paradigm.T=5
+
+                    
 
         # OCP YOYO → next OCP or LANDING
         elif self.status == "ocp_yoyo":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
             self.actual_periods = self.ocp_yoyo.actual_periods
 
             # Continue solving next OCP segment 
@@ -719,7 +704,6 @@ class Orchestrator:
 
         # LANDING → DONE
         elif self.status == "landing":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
             if (self.sp[3]<1 and self.sp[3] > 0):
                 self.status = "done"
                
@@ -727,42 +711,60 @@ class Orchestrator:
         # We are doing an emergency landing if
         # the SPACE is pressed or the emergency conditions are met
         elif self.status =="emergency":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
+            
             if(self.sp[3] < 1 and self.sp[3] > 0):
                 self.status = "done"
               
-                
+        elif self.status == "debug":
+            
+            if (self.sp[3]<1 and self.sp[3] > 0):
+                self.status = "landing" 
+                self.local_time_begin = t
+                self.active_paradigm=self.landing
+                self.active_paradigm.hover_height=1
+                self.active_paradigm.T=5
+
         # DONE → idle setpoint
         elif self.status == "done":
             self.sp = [0, 0, 0, 1, 0]
-
-        # DEBUG → sinusoid
-        elif self.status == "debug":
-            self.active_paradigm = self.sinusoidal
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
-            if (self.sp[3]<1 and self.sp[3] > 0):
-                self.status = "done"
-
-
-
-        # Log setpoint and EKF output
-        self.setpoints.append(self.sp)
         if self.status=="ocp_yoyo":
             self.ocp_h_meas_points.append(h_meas)
             self.ocp_z_meas_points.append(z_meas)
             self.ocp_h_ddot_points.append(self.sp[2])
             self.ocp_filter_outputs.append(self.x[0:4])
             self.ocp_timestamps.append(t)
-
        
-        # TODO
-        # Ofc the real feedback  is the output of the EKF
+    def _update_state_by_EKF(self,t,z_meas,h_meas):
         self.filter_outputs.append(self.x[0:4])
-        self.timestamps.append(t)
+        
         print(f"Time:{t:.4f}, Status:{self.status}, sp:{self.sp}")
         self.x = np.concatenate([np.array(self.filter.step(z_meas, h_meas, self.sp[2])).flatten(),         
                                                     [dt_min]])
-         
+    def evaluate(self, t, z_meas_param, h_meas_param):
+        """
+        Main orchestrator loop executed every control cycle.
+        Steps:
+            1. Log measurements
+            2. Initialize if needed
+            3. Check emergency conditions
+            4. Evaluate active trajectory 
+            5. Run state transitions
+            6. Run EKF update
+            7. Return current setpoint
+        """
+        [z_meas,h_meas]=self._log_measurements(z_meas_param,h_meas_param,t)
+        if z_meas is None or h_meas is None:
+            return [0, 0, 0, 1, 0]
+        if self.status == "init":
+            self._init_orchestrator()
+        self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
+        # Log setpoint and EKF output
+        self.setpoints.append(self.sp)
+        self._check_emergency(t)
+        self._update_orchestrator_state_machine(t,z_meas,h_meas)
+        self._update_state_by_EKF(t,z_meas,h_meas)
+        
+        # Simualtion 
         self.x=x0_val
         
         

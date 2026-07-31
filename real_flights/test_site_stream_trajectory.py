@@ -93,7 +93,7 @@ if __name__ == "__main__":
         hover_height=1.0,     # desired hover altitude [m]
         num_periods=3,        # number of yoyo oscillations
 
-        ekf_debug_flag=False  # Will stream only the SinusoidalTrajectory with
+        debug_flag=False  # Will stream only the SinusoidalTrajectory with
                               # this parameteres: SinusoidalTrajectory(
                               #                    takeoff_duration=3.0,
                               #                    landing_duration=3.0,
@@ -149,6 +149,6 @@ if __name__ == "__main__":
     trajectory.plot_setpints() # DEBUG the correctness of the setpoints
     trajectory.plot_for_filter_calibration() # DEBUG the filter_method
     #trajectory.plot_filter_outputs()
-    trajectory.plot_ocp_data()
+    #trajectory.plot_ocp_data()
     trajectory.save_for_filter_calibration()
-    trajectory.save_for_real_flight_ocp()
+    #trajectory.save_for_real_flight_ocp()
