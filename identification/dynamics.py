@@ -54,7 +54,7 @@ def g(x, L, r0, alpha):
     
     z = h - L + r0*theta + 0.5*alpha*theta^2
 
-    of course we can measur the heigh of the drone as well h
+    of course we can meassure the height of the drone as well as h
     """
     theta = x[0]
     h = x[2]

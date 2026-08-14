@@ -2,7 +2,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 import casadi as ca
 from utils.parameters import dt_optitrack as dt
-from identification.dynamics import *
+from identification.dynamics import impact, g, rk4_step, radius, compute_theta
 from identification.preprocess_data import (
     compute_L, compute_h,
     compute_derivative, find_drop_region,
@@ -43,8 +43,7 @@ class EKF:
         self.beta = beta
 
         # Toggle used to ensure impact reset happens only once per collision
-        self.toggle = True
-
+        self.timer = 0
         # Initial state vector
         self.x = x0
         self.h = self.x[2]  # store h for impact detection
@@ -100,7 +99,8 @@ class EKF:
         """
         theta_dot = -self.x[1] * self.beta
         self.x[1] = theta_dot
-        self.P *= 1.1
+        self.P[0][0] *= 1.1
+        self.P[1][1] *= 1.1
 
 
     def create_F_function(self):
@@ -148,6 +148,7 @@ class EKF:
         x_k+1 = f(x_k, u_k)
         P_k+1 = F_k P_k F_k^T + Q
         """
+        u = 0
         # Nonlinear state propagation
         self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u)).flatten()
 
@@ -191,12 +192,14 @@ class EKF:
         K = self.P @ H.T @ np.linalg.inv(S)
 
         # Impact detection and reset
-        if impact(self.h, z_pred, self.L) and self.toggle:
+        if impact(h_measurement, z_measurement, self.L)  and self.timer > 50:
+            self.timer = 0
             self.reset()
-            self.toggle = False
-        elif not impact(self.h, z_pred, self.L):
-            self.toggle = True
-
+            
+            
+                    
+        self.timer += 1 
+        
         # State update
         self.x = self.x + (K @ self.y)
 

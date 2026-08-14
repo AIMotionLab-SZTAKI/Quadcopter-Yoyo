@@ -11,7 +11,6 @@ from crazyradio import Crazyradio
 from multiprocessing import shared_memory,Lock
 # Custom trajectory generator and orchestrator for drone/yoyo motion
 from trajectories import Orchestrator
-from identification.collect_data import measure_z
 
 sys.path.insert(0, "/home/tomi/optitrack/libmotioncapture")
 
@@ -28,7 +27,7 @@ from flight_utils import OptiTrackReceiver, RadioStreamer
 
 # Flags controlled by keyboard input
 exit_flag = False
-start_flag = False
+start_flag = True
 
 
 def on_press(key):
@@ -40,11 +39,13 @@ def on_press(key):
     global exit_flag
     global start_flag
 
+
     try:
+        # Check if the spacebar is pressed
         if key == keyboard.Key.space:
             print("Spacebar pressed. Entering emergency landing...")
             exit_flag = True
-            return True  # stop keyboard listener
+            return False  # Stop the listener
     except Exception as e:
         print(f"Error: {e}")
 
@@ -64,7 +65,7 @@ if __name__ == "__main__":
     data[:] = np.nan
     # IP address of the OptiTrack Motive server
     optitrack_ip = "192.168.2.141"
-    streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
+    #streamer = RadioStreamer(devid=0, channel=90, data_rate=Crazyradio.DR_2MPS)
     # ---------------------------------------------------------------------
     # Connect to OptiTrack using the modified libmotioncapture library.
     # This version supports pointCloud, which is essential for your z-filter.
@@ -87,21 +88,14 @@ if __name__ == "__main__":
 
     # Trajectory orchestrator: handles takeoff → hover → yoyo → landing
     trajectory = Orchestrator(
-        takeoff_duration=3.0,
-        hover_duration=1.0,
+        takeoff_duration=20.0,
+        hover_duration=2,
         landing_duration=10.0,
-        hover_height=1.0,     # desired hover altitude [m]
-        num_periods=3,        # number of yoyo oscillations
+        hover_height=1.3,     # desired hover altitude [m]
+        num_periods=5,        # number of yoyo oscillations
 
-        debug_flag=False  # Will stream only the SinusoidalTrajectory with
-                              # this parameteres: SinusoidalTrajectory(
-                              #                    takeoff_duration=3.0,
-                              #                    landing_duration=3.0,
-                              #                    hover_height=0.6,   # centre altitude [m]
-                              #                    amplitude=0.3,      # half-amplitude [m]
-                              #                    frequency=0.5,      # oscillation frequency [Hz]
-                              #                    num_periods=4,      # number of complete oscillations
-                              #                    )
+        debug_flag=True  
+                             
     )
 
 
@@ -112,17 +106,17 @@ if __name__ == "__main__":
     start_time = time.time()
     cur_time = start_time
     next_time = start_time
+    print("Started streaming setpoints to Crazyradio. Press SPACE for emergency landing or ENTER to start yoyo motion.")
     # ---------------------------------------------------------------------
-    # Main control loop: runs until trajectory.status becomes "done"
+    # Main control loop: runs until setpoint[3] becomes 0
     # ---------------------------------------------------------------------
-    while trajectory.status != "done":
-       
-       
-       
-        t,z,h = optitrack.get_measurement(shm.name,lock)
-        setpoint = trajectory.evaluate(cur_time - start_time, z, h)
+    setpoint=np.array([0.0, 0.0, 0.0, 1.0, 0.0])  
+    while setpoint[3] != 0:
         
-        streamer.send(setpoint)
+        t, z, h = optitrack.get_measurement(shm.name, lock)
+        setpoint = trajectory.evaluate(cur_time - start_time, z, h)
+
+        #streamer.send(setpoint)
         # Real-time timing control
         next_time += streaming_dt
         cur_time = time.time()
@@ -137,18 +131,22 @@ if __name__ == "__main__":
         # Start emergency landing when SPACE is pressed
         if exit_flag:
             trajectory.emergency_flag=True
+            for _ in range(int(3 / streaming_dt)):
+                #streamer.send([0.0, 0.0, 0.0, 1.0])
+                time.sleep(streaming_dt)
+            break
        
         # Start yoyo motion when ENTER is pressed
         if start_flag:
             trajectory.start_flag = True
-    streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
+    #streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
     optitrack.stop(shm.name)
     # Plot debugging outputs
-    trajectory.plot_setpints() # DEBUG the correctness of the setpoints
+    trajectory.plot_setpoints() # DEBUG the correctness of the setpoints
     trajectory.plot_for_filter_calibration() # DEBUG the filter_method
-    #trajectory.plot_filter_outputs()
-    #trajectory.plot_ocp_data()
+    trajectory.plot_filter_outputs()
+    trajectory.plot_ocp_data()
     trajectory.save_for_filter_calibration()
-    #trajectory.save_for_real_flight_ocp()
+    trajectory.save_for_real_flight_ocp()
