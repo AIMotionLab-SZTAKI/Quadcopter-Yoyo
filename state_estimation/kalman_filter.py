@@ -32,7 +32,8 @@ class EKF:
         beta       – restitution coefficient for impacts
         x0         – initial state vector
         """
-
+        self.collison_event = False
+        self.start_flag=True
         # Store model parameters
         self.r0 = r0
         self.alpha = alpha
@@ -41,7 +42,7 @@ class EKF:
         self.L = L
         self.dt = dt
         self.beta = beta
-
+    
         # Toggle used to ensure impact reset happens only once per collision
         self.timer = 0
         # Initial state vector
@@ -71,21 +72,20 @@ class EKF:
         # This encodes how uncertain the dynamics model is.
         # Larger Q → EKF allows states to change more freely.
         self.Q = np.diag([
-            1e-5,   # theta process noise
-            1e-5,   # theta_dot process noise
-            1e-6,   # h process noise (very small)
-            1e-6    # h_dot process noise (very small)
+            1e-4,   # theta process noise
+            1e-3,   # theta_dot process noise
+            1e-5,   # h process noise (very small)
+            1e-4    # h_dot process noise (very small)
         ])
 
         # Measurement noise covariance R
         # Two measurements: z and h
         # The measurement of the h is more accurate
         # (rigidbody vs filtered pointcloud)
-        self.R = np.diag([5e-7, 1e-8])
+        self.R = np.diag([5e-3, 1e-4])
 
         # Identity matrix for covariance update
         self.I = np.eye(4)
-
 
     def reset(self):
         """
@@ -99,9 +99,10 @@ class EKF:
         """
         theta_dot = -self.x[1] * self.beta
         self.x[1] = theta_dot
+        self.x[0] = 0
         self.P[0][0] *= 1.1
         self.P[1][1] *= 1.1
-
+        
 
     def create_F_function(self):
         """
@@ -148,7 +149,6 @@ class EKF:
         x_k+1 = f(x_k, u_k)
         P_k+1 = F_k P_k F_k^T + Q
         """
-        u = 0
         # Nonlinear state propagation
         self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u)).flatten()
 
@@ -192,14 +192,16 @@ class EKF:
         K = self.P @ H.T @ np.linalg.inv(S)
 
         # Impact detection and reset
-        if impact(h_measurement, z_measurement, self.L)  and self.timer > 50:
+        if impact(h_measurement, z_measurement, self.L)  and self.timer > 50 and not self.start_flag:
             self.timer = 0
             self.reset()
             
-            
-                    
+            self.collison_event = True
+           
+        else:
+            self.collison_event = False
         self.timer += 1 
-        
+        self.start_flag=False
         # State update
         self.x = self.x + (K @ self.y)
 
@@ -235,7 +237,7 @@ class EKF:
 
         # Initial state
         theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
-        theta_dot0 = 0.0
+        theta_dot0 =  0
         h0 = h_meas[0]
         h_dot0 = 0.0
 
@@ -252,6 +254,7 @@ class EKF:
         for k in range(len(z_meas)):
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
             
+
             # Predicted measurement (2D)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             z_pred = pred_vec[0]
@@ -331,7 +334,7 @@ class EKF:
         for k in range(len(h_meas)):
             
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
-
+           
             # EKF-predicted measurement (z, h)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             h_pred = pred_vec[1]

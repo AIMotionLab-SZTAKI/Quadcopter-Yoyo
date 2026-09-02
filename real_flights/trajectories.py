@@ -15,7 +15,7 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min,x0_val
+from utils.parameters import N ,params,dt_min
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
@@ -547,7 +547,7 @@ class Orchestrator:
 
         # Initial orchestrator state
         self.status = "init"              # state machine entry point
-        self.x = [100,0,0.1,0]            # initial EKF state estimate, will be overwrite in the first
+        self.x = None                     # initial EKF state estimate, will be overwrite in the first
                                           # period of the yoyo ocp
         self.actual_periods = self.ocp_yoyo.actual_periods
         self.num_periods = num_periods
@@ -555,7 +555,7 @@ class Orchestrator:
         # Active trajectory generator (updated by state machine)
         self.active_paradigm = self.takeoff
         self.local_time_begin = 0         # timestamp of current segment start
-
+        self.constant_h=None
         # EKF instance for state estimation
         
 
@@ -596,16 +596,10 @@ class Orchestrator:
                 self.sp[0] > 2
             )
 
-    def _init_orchestrator(self,z_meas,h_meas):
+    def _init_orchestrator(self,t):
 
-        self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-        self.filter = EKF(
-            params["r0"], params["alpha"], params["m"], params["J"],
-            params["L"], 0.001, params["beta"], self.x[0:4]
-        )
-        self.active_paradigm = self.takeoff
-        self.T = self.takeoff.T
-        self.status = "takeoff"
+        self._set_state(t,"takeoff",self.takeoff)
+        
     def _log_measurements(self,z_meas_param, h_meas_param,t):
         z_meas = self.z_prev
         h_meas = self.h_prev
@@ -626,17 +620,18 @@ class Orchestrator:
             self.h_meas_points.append(h_meas)
             self.timestamps.append(t)
         return z_meas,h_meas
-    def _check_emergency(self,t):
+    def _check_emergency(self,t,h_meas):
         if self.status == "ocp_yoyo" and (
             self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state()) or self.emergency_flag:
             self._set_state(t,"emergency",self.landing)
             self.active_paradigm.T = 10
             # FEED_BACK
-            self.active_paradigm.hover_height = self.x[2]
+            self.active_paradigm.hover_height = h_meas
     def _update_orchestrator_state_machine(self, t, z_meas, h_meas):
 
         # TAKEOFF → HOVER
         if self.status == "takeoff":
+
             if self.sp[3] < 1 and self.sp[3] > 0:  # segment finished
                 self._set_state(t,"hover",self.hover)
 
@@ -647,7 +642,12 @@ class Orchestrator:
                 
                 self._set_state(t,"hover_release",self.hover)
               
-                
+                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),-10,h_meas,0,dt_min])
+                self.constant_h=h_meas
+                self.filter = EKF(
+                    params["r0"], params["alpha"], params["m"], params["J"],
+                    params["L"], 0.001, params["beta"], self.x[0:4]
+                )
                 self.hover.T = 0.5005
                 self.sp[-1] = 1
                 # FEED_BACK
@@ -660,8 +660,10 @@ class Orchestrator:
             self.sp[-1] = 0
             
             if self.sp[3] < 1 and self.sp[3] > 0:
-                self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-                self.filter.x = self.x[0:4]
+                
+
+                
+               
                 if not self.debug_flag:
                     self._set_state(t,"ocp_yoyo",self.ocp_yoyo)
            
@@ -709,7 +711,7 @@ class Orchestrator:
                 self.status = "done"
                 print(f"status : {self.status}")
         elif self.status == "debug" or self.status== "ocp_yoyo":
-            if self.filter.timer == 1:
+            if self.filter.collison_event:
                
                 self.collisions.append(t)
             if self.sp[3] < 1 and self.sp[3] > 0:
@@ -732,10 +734,11 @@ class Orchestrator:
         print(f"Status changed: {self.status}")
 
     def _update_state_by_EKF(self,t, z_meas, h_meas):
-        self.filter_outputs.append(self.filter.x)
+        h_meas= self.constant_h
+        x_est = self.filter.step(z_meas,h_meas,self.sp[2])
+        self.filter_outputs.append(x_est)
         self.filter_timestamps.append(t)
-        self.x = np.concatenate([np.array(self.filter.step(z_meas, h_meas, self.sp[2])).flatten(),         
-                                                    [dt_min]])
+        self.x = np.concatenate([x_est.flatten(),[dt_min]])
     def evaluate(self, t, z_meas_param, h_meas_param):
         """
         Main orchestrator loop executed every control cycle.
@@ -752,15 +755,17 @@ class Orchestrator:
         if z_meas is None or h_meas is None:
             return [0, 0, 0, 1, 0]
         if self.status == "init":
-            self._init_orchestrator(z_meas,h_meas)
+            self._init_orchestrator(t)
         self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
         # Log setpoint and EKF output
         self.setpoints.append(self.sp)
-        self._check_emergency(t)
+        self._check_emergency(t,h_meas)
         self._update_orchestrator_state_machine(t, z_meas, h_meas)
         # FEED_BACK
-        if self.status =="debug" or self.status =="ocp_yoyo" or self.status =="landing":  
+        self.sp[2]=0
+        if self.status =="debug" or self.status =="ocp_yoyo" or self.status== "hover_release":  
             self._update_state_by_EKF(t,z_meas, h_meas)
+        
         return self.sp
 
     def plot_setpoints(self):
@@ -805,12 +810,111 @@ class Orchestrator:
         axs[3].set_ylabel("h_dot [m/s]")
         axs[3].set_xlabel("time [s]")
         axs[3].grid(True)
-
+        for collision_time in self.collisions:
+            for ax in axs:
+                ax.axvline(
+                    collision_time,
+                    color="red",
+                    alpha=0.5,
+                    linestyle="--"
+                )
         plt.suptitle("Filter outputs")
         plt.show()
 
-    
-   
+    def plot_z_meas_vs_z_pred(self):
+        filter_outputs = np.asarray(self.ocp_filter_outputs)
+
+        # filter_outputs shape expected: (N, 4)
+        # x = [theta, theta_dot, h, h_dot]
+        theta = filter_outputs[:, 0]
+        h = filter_outputs[:, 2]
+
+        # Predicted yoyo height from observation equation
+        z_pred = (
+            h
+            - params["L"]
+            + params["r0"] * theta
+            + 0.5 * params["alpha"] * theta**2
+        )
+
+        # Real measured yoyo height
+        z_meas = np.asarray(self.ocp_z_meas_points)
+
+        # Timestamps
+        t = np.asarray(self.ocp_timestamps)
+
+        # Make sure lengths match
+        n = min(len(t), len(z_meas), len(z_pred))
+
+        t = t[:n]
+        z_meas = z_meas[:n]
+        z_pred = z_pred[:n]
+
+        fig, axs = plt.subplots(
+            2,
+            1,
+            figsize=(10, 8),
+            sharex=True
+        )
+
+        # 1. Measured vs predicted yoyo height
+        axs[0].plot(
+            t,
+            z_meas,
+            label="Measured z",
+            color="tab:blue"
+        )
+
+        axs[0].plot(
+            t,
+            z_pred,
+            label="Predicted z",
+            color="tab:orange",
+            linestyle="--"
+        )
+
+        axs[0].set_ylabel("Yoyo height z [m]")
+        axs[0].set_title("Measured vs predicted yoyo height")
+        axs[0].legend()
+        axs[0].grid(True)
+
+        # 2. Prediction error
+        z_error = z_meas - z_pred
+
+        axs[1].plot(
+            t,
+            z_error,
+            color="tab:red",
+            label="z_meas - z_pred"
+        )
+
+        axs[1].axhline(
+            0,
+            color="black",
+            linestyle="--",
+            alpha=0.5
+        )
+
+        axs[1].set_ylabel("Error [m]")
+        axs[1].set_xlabel("Time [s]")
+        axs[1].set_title("Prediction error")
+        axs[1].legend()
+        axs[1].grid(True)
+
+        # Plot collisions
+        
+        for collision_time in self.collisions:
+            print(collision_time)
+            for ax in axs:
+                ax.axvline(
+                    collision_time,
+                    color="red",
+                    alpha=0.2,
+                    linestyle="--"
+                )
+
+        plt.tight_layout()
+        plt.show()
     def plot_for_filter_calibration(self):
         h_meas_points = np.array(self.h_meas_points)
         z_meas_points= np.array(self.z_meas_points)
@@ -863,15 +967,15 @@ class Orchestrator:
         save_dir = "measurements/real_flights/ocp/"
         os.makedirs(save_dir, exist_ok=True)
 
-        h_meas_points = np.array(self.ocp_h_meas_points)
-        z_meas_points = np.array(self.ocp_z_meas_points)
-        states = np.array(self.ocp_filter_outputs)
-        h_ddot = np.array(self.ocp_h_ddot_points)
-        np.savetxt(os.path.join(save_dir, "z_meas.csv"), z_meas_points, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "h_meas.csv"), h_meas_points, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "times.csv"), self.timestamps, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "h_ddot.csv"), h_ddot, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "states.csv"), states, delimiter=",")
+        ocp_h_meas_points = np.array(self.ocp_h_meas_points)
+        ocp_z_meas_points = np.array(self.ocp_z_meas_points)
+        ocp_states = np.array(self.ocp_filter_outputs)
+        ocp_h_ddot = np.array(self.ocp_h_ddot_points)
+        np.savetxt(os.path.join(save_dir, "z_meas.csv"), ocp_z_meas_points, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "h_meas.csv"), ocp_h_meas_points, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "times.csv"), self.ocp_timestamps, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "h_ddot.csv"), ocp_h_ddot, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "states.csv"), ocp_states, delimiter=",")
 
     def plot_ocp_data(self):
         """Plot OCP measurements, control input and EKF states."""
