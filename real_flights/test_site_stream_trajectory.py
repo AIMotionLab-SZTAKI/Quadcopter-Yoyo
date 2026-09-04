@@ -94,7 +94,7 @@ if __name__ == "__main__":
         hover_height=1.3,     # desired hover altitude [m]
         num_periods=5,        # number of yoyo oscillations
 
-        debug_flag=True  
+        debug_flag=False  
                              
     )
 
@@ -144,7 +144,7 @@ if __name__ == "__main__":
 
     optitrack.stop(shm.name)
     # Plot debugging outputs
-    #trajectory.plot_setpoints() # DEBUG the correctness of the setpoints
+    trajectory.plot_setpoints() # DEBUG the correctness of the setpoints
     trajectory.plot_z_meas_vs_z_pred()
     trajectory.plot_for_filter_calibration() # DEBUG the filter_method
     trajectory.plot_filter_outputs()

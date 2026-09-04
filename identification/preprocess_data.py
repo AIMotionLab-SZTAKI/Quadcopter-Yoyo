@@ -86,7 +86,7 @@ def betas_based_on_measurements(z):
 # 🔹 REGION DETECTION
 # =========================
 
-def find_constant_region(z, window=150, tol=1e-6, min_height=0.95):
+def find_constant_region(z, window=20, tol=0.002, min_height=0.9):
     """
     Find first plateau/flat region of the signal where amplitude variation is below tol.
     """
@@ -96,7 +96,7 @@ def find_constant_region(z, window=150, tol=1e-6, min_height=0.95):
     return 0
 
 
-def find_drop_region(z, window=5, tol=0.001):
+def find_drop_region(z, window=10, tol=0.01):
     """
     Detect the index where the signal starts dropping after a plateau.
     """
@@ -126,7 +126,7 @@ def get_collision_indices(z, window=9, skip=10):
     return indices
 
 
-def get_final_index(z, level_diff_tol=0.35):
+def get_final_index(z, level_diff_tol=0.05):
     """
     Return the last index in the signal where amplitude is significant,
     based on differences between collision segments.
@@ -168,7 +168,7 @@ def compute_L(z):
     Compute L parameter from measured z: max minus mean of last 200 samples after drop.
     """
     drop_idx = find_drop_region(z)
-    return np.max(z[drop_idx:]) - np.mean(z[-200:])
+    return np.max(z[drop_idx:]) - np.mean(z[-100:])
 
 
 def compute_h(z):
@@ -256,7 +256,7 @@ def plot_measurement(z):
 
     drop_idx = find_drop_region(z)
     final_idx = get_final_index(z)
-
+    print(drop_idx,final_idx)
     collisions = get_collision_indices(z)
 
     t = np.arange(final_idx - drop_idx) * dt

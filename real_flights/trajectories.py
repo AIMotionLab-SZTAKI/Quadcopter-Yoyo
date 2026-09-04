@@ -87,6 +87,7 @@ class OCPYoyoTrajectory:
         First segment → synchronous solve.
         Later segments → asynchronous worker process.
         """
+        print(x0)
         self.x0 = x0
         self.controller.x0_val = x0
 
@@ -642,7 +643,7 @@ class Orchestrator:
                 
                 self._set_state(t,"hover_release",self.hover)
               
-                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),-10,h_meas,0,dt_min])
+                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
                 self.constant_h=h_meas
                 self.filter = EKF(
                     params["r0"], params["alpha"], params["m"], params["J"],
@@ -671,7 +672,7 @@ class Orchestrator:
                     self._set_state(t,"debug",self.hover)
              
                    
-                    self.active_paradigm.T = 20
+                    self.active_paradigm.T = 10
 
                     
 
@@ -683,8 +684,8 @@ class Orchestrator:
             # TODO: This is not a good conditon in real flight.
             # The output of EKF filter will decide when the
             # nect cycle begins not the sp, it is need to be REVISITED
-            # (self.filter.toggle is False) is the indicator when the collision is happening
-            if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods < self.num_periods:
+            #  is the indicator when the collision is happening
+            if self.filter.collision_event is True and self.actual_periods < self.num_periods:
                 self.local_time_begin = t
                 #EKF is used to feedback the controller
                 self.ocp_yoyo.start_segment_solve(self.x)
@@ -692,8 +693,8 @@ class Orchestrator:
             # All OCP segments completed → landing
             # TODO
             # The problem is the same as in the previous if condition
-             # (self.filter.toggle is False) is the indicator when the collision is happening
-            if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods == self.num_periods:
+            # (self.filter.toggle is False) is the indicator when the collision is happening
+            if self.filter.collision_event is True  and self.actual_periods == self.num_periods:
                 self._set_state(t,"landing",self.landing)
                 self.active_paradigm.hover_height=self.x[2]
 
@@ -711,12 +712,12 @@ class Orchestrator:
                 self.status = "done"
                 print(f"status : {self.status}")
         elif self.status == "debug" or self.status== "ocp_yoyo":
-            if self.filter.collison_event:
+            if self.filter.collision_event:
                
                 self.collisions.append(t)
             if self.sp[3] < 1 and self.sp[3] > 0:
                 self._set_state(t,"landing",self.landing)
-                self.active_paradigm.T = 10
+                self.active_paradigm.T = 7
 
         # DONE → idle setpoint
         elif self.status == "done":
@@ -756,13 +757,12 @@ class Orchestrator:
             return [0, 0, 0, 1, 0]
         if self.status == "init":
             self._init_orchestrator(t)
+        self._check_emergency(t,h_meas)
         self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
         # Log setpoint and EKF output
         self.setpoints.append(self.sp)
-        self._check_emergency(t,h_meas)
+       
         self._update_orchestrator_state_machine(t, z_meas, h_meas)
-        # FEED_BACK
-        self.sp[2]=0
         if self.status =="debug" or self.status =="ocp_yoyo" or self.status== "hover_release":  
             self._update_state_by_EKF(t,z_meas, h_meas)
         

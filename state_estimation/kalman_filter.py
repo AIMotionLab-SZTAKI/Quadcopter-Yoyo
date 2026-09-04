@@ -32,7 +32,7 @@ class EKF:
         beta       – restitution coefficient for impacts
         x0         – initial state vector
         """
-        self.collison_event = False
+        self.collision_event = False
         self.start_flag=True
         # Store model parameters
         self.r0 = r0
@@ -62,27 +62,27 @@ class EKF:
         # Larger values → EKF trusts measurements more.
         # Smaller values → EKF trusts its model more.
         self.P = np.diag([
-            1e-8,   # theta uncertainty (small)
-            1e-8,   # theta_dot uncertainty (small)
-            1e-5,   # h uncertainty (slightly larger)
-            1e-2    # h_dot uncertainty
+            1e+1,   # theta uncertainty (small)
+            1e+2,   # theta_dot uncertainty (small)
+            1e-1,   # h uncertainty (slightly larger)
+            1e+1    # h_dot uncertainty
         ])
 
         # Process noise covariance Q
         # This encodes how uncertain the dynamics model is.
         # Larger Q → EKF allows states to change more freely.
         self.Q = np.diag([
-            1e-4,   # theta process noise
-            1e-3,   # theta_dot process noise
-            1e-5,   # h process noise (very small)
-            1e-4    # h_dot process noise (very small)
+            1.5e+1,   # theta process noise
+            1.5e+3,   # theta_dot process noise
+            1e-3,   # h process noise (very small)
+            1e-2    # h_dot process noise (very small)
         ])
 
         # Measurement noise covariance R
         # Two measurements: z and h
         # The measurement of the h is more accurate
         # (rigidbody vs filtered pointcloud)
-        self.R = np.diag([5e-3, 1e-4])
+        self.R = np.diag([1e-1, 1e-4])
 
         # Identity matrix for covariance update
         self.I = np.eye(4)
@@ -195,11 +195,11 @@ class EKF:
         if impact(h_measurement, z_measurement, self.L)  and self.timer > 50 and not self.start_flag:
             self.timer = 0
             self.reset()
-            
-            self.collison_event = True
+            print("collsion")
+            self.collision_event = True
            
         else:
-            self.collison_event = False
+            self.collision_event = False
         self.timer += 1 
         self.start_flag=False
         # State update
@@ -224,9 +224,6 @@ class EKF:
         z: measured spiral position
         h_meas: measured drone height (same length as z)
         """
-        # Focus on the interesting drop region
-        self.L = compute_L(z_meas)
-        self.h = compute_h(z_meas)
 
         # Cut region
         start = find_drop_region(z_meas)

@@ -43,7 +43,7 @@ def compute_theta(z, L, h, r0, alpha):
 # 🔹 MEASUREMENT FUNCTION
 # =========================
 
-def g_theta(x, L,h, r0, alpha):
+def g_theta(x, L,h , r0, alpha):
     theta = x[0]
     return (h - L + r0 * theta + 0.5 * alpha * theta**2)
 
@@ -58,7 +58,7 @@ def g(x, L, r0, alpha):
     """
     theta = x[0]
     h = x[2]
-    return ca.vertcat(h - L + r0 * theta + 0.5 * alpha * theta**2,h)
+    return ca.vertcat(h - L + r0 * theta + 0.5 * alpha * theta**2, h)
 
 
 # =========================

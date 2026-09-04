@@ -17,95 +17,7 @@ from utils.parameters import r0,m,alpha,J
 from state_estimation.kalman_filter import EKF
 
 
-# =========================
-# 🔹 SYSTEM VALIDATION
-# =========================
-def closed_loop_validation(z_i, alpha, m, J, r0, beta):
-    """
-    Closed-loop validation with EKF synchronization markers and error plotting.
-    """
 
-    # === Preprocessing ===
-    drop_index = find_drop_region(z_i)
-    final_index = get_final_index(z_i)
-
-    z = z_i[drop_index:final_index]
-    z_dot = compute_derivative(z)
-
-    L = compute_L(z_i)
-    h = compute_h(z_i)
-
-    # === EKF init ===
-    filter = EKF(r0, alpha, m, J, L, h, dt, beta)
-
-    theta_0 = compute_theta(z[0], L, h, r0, alpha)
-    theta_dot_0 = z_dot[0] / radius(theta_0, r0, alpha)
-
-    filter.x = np.array([theta_0, theta_dot_0])
-    x = np.array([theta_0, theta_dot_0])
-    x_est = x.copy()  
-
-    # === Storage ===
-    z_model, z_dot_model = [], []
-    err = []
-    sync_indices = []  
-
-    # Time axis
-    t = np.arange(len(z)) * dt
-
-    # === Simulation loop ===
-    for k in range(len(z)):
-
-        # --- EKF update ---
-        x_est = filter.step(z[k])
-
-        # --- Error (state vagy measurement error is lehet) ---
-        z_pred_model = g_theta(x, L, h, r0, alpha)
-        err.append(np.abs(z_pred_model - z[k]))
-
-        # --- Synchronization decision ---
-        if np.abs(z_pred_model - z[k]) > 0.1 and x[0]<10:
-            x = x_est
-            sync_indices.append(k) 
-            
-
-        # --- Propagation ---
-        if k < len(z) - 1:
-            x_next = rk4_step_theta(x, r0, alpha, m, J,0)
-
-        # --- Output ---
-        z_pred = g_theta(x, L, h, r0, alpha)
-        z_dot_pred = x[1] * radius(x[0], r0, alpha)
-
-        z_model.append(float(z_pred))
-        z_dot_model.append(float(z_dot_pred))
-
-        # --- State update ---
-        x = np.array(x_next).flatten()
-
-    # === Plot: position ===
-    plt.figure()
-    plt.plot(t, z, label="Measured z")
-    plt.plot(t, z_model, "--", label="Model z")
-
-    #  Synchronization markers
-    plt.scatter(
-        t[sync_indices],
-        np.array(z_model)[sync_indices],
-        marker="o",
-    )
-
-    plt.legend()
-    plt.title("Short-horizon Data Fit Validation")
-    plt.xlabel("Time [s]")
-    plt.ylabel("z [m]")
-    plt.grid()
-
-   
-
-    plt.show()
-
-    return np.array(z_model), np.array(z_dot_model)
 
 
 # =========================
@@ -211,7 +123,7 @@ def fit_parameters(Z_list):
     opti.set_initial(J_var, J)
 
     beta = opti.variable()
-    opti.set_initial(beta, 0.95)
+    opti.set_initial(beta, 0.75)
 
 
     # Constants
@@ -300,11 +212,11 @@ def fit_parameters(Z_list):
     opti.minimize(total_error)
 
     # === Constraints ===
-    opti.subject_to(alpha_var > 1e-9)
-    opti.subject_to(1e-6 < J_var)
+    opti.subject_to(alpha_var > 2e-6)
+    opti.subject_to(1e-5 < J_var)
     opti.subject_to(J_var < 0.01)
 
-    opti.subject_to(0.75 < beta)
+    opti.subject_to(0.6 < beta)
     opti.subject_to(beta < 1)
 
     # === Solver ===
