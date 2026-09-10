@@ -18,13 +18,18 @@ def radius(theta, r0, alpha):
     return r0 + alpha * theta
 
 
-def impact(h, z, L):
+def impact(h_measurement, z_measurement, z_prev, z_dot_prev):
     """
     Check if a collision occurs.
     
     Collision happens if the distance from z to the top h exceeds L.
     """
-    return (h - z) > L
+    if z_prev is None:
+        return False
+    z_dot = (z_measurement - z_prev) / dt
+    if z_dot is None or z_dot_prev is None or z_prev is None:
+        return False
+    return z_dot - z_dot_prev > 0.3
 
 
 def compute_theta(z, L, h, r0, alpha):

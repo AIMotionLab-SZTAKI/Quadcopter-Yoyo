@@ -72,10 +72,10 @@ class OCPYoyoTrajectory:
         self.vel_ref = None
         self.acc_ref = None
 
-        self.worker_done = False                # async worker finished?
-        self.T = 0                              # duration of current spline
-        self.max_computing_time = 0.5           # minimum time before switching
-
+        self.worker_done = False         # async worker finished?
+                                   
+        self.max_computing_time = params["max_computing_time"]    # minimum time before switching
+        self.T = self.max_computing_time
         # Async worker communication
         self.output_q = Queue()
         self.worker = None
@@ -87,22 +87,16 @@ class OCPYoyoTrajectory:
         First segment → synchronous solve.
         Later segments → asynchronous worker process.
         """
-        print(x0)
         self.x0 = x0
         self.controller.x0_val = x0
 
         if self.actual_periods == 0:
-            # First segment solved in blocking mode
-            print(f"[{ts()}] FIRST SOLVE START")
-            try:
-                pos, vel, acc = self.controller.solve()
-                print(f"[{ts()}] FIRST SOLVE DONE – SPLINE INITIALIZED")
-                self._update_splines(pos, vel, acc)
-            except Exception as e:
-                print(f"[{ts()}] FIRST SOLVE FAILED – EMERGENCY MODE: {e}")
-                self.acados_error_flag=True
-            return
-
+            self.pos_ref = lambda t: x0[2]
+            self.vel_ref = lambda t: 0.0
+            self.acc_ref = lambda t: 0.0
+            
+            
+       
         # Later segments solved asynchronously
         print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
         self.output_q = Queue()
@@ -113,48 +107,76 @@ class OCPYoyoTrajectory:
             daemon=True
         )
         self.worker.start()
-
+        self.actual_periods += 1
 
 
     def _poll_worker_result(self):
-        """
-        Check if the async worker has produced a new solution.
-        If yes, update splines and clean up the worker.
-        """
+
         if self.worker is None:
             return
 
-        if not self.output_q.empty():
-            msg = self.output_q.get()
+       
+
+        try:
+            msg = self.output_q.get_nowait()
+           
             self.acados_error_flag = msg["emergency"]
-            if self.acados_error_flag==True:
+
+            if self.acados_error_flag:
                 self.worker.join()
                 self.worker = None
-                return    
-            # Update spline references
-            self._update_splines(msg["pos"], msg["vel"], msg["acc"])
+                return
 
-            # Worker finished → join and clear
+            self._update_splines(
+                msg["pos"],
+                msg["vel"],
+                msg["acc"]
+            )
+
+           
+
             self.worker.join()
+
+           
+
+           
+
             self.worker = None
+        except queue.Empty:
+            return
+          
+
+           
 
 
 
     def _update_splines(self, pos, vel, acc):
-        """
-        Build cubic spline references from the solved trajectory.
-        """
+
+        
+
         dt = 0.001
         self.T = len(pos) * dt
         t_nodes = np.arange(0, self.T, dt)
 
+        
+
         self.pos_ref = CubicSpline(t_nodes, pos)
+
+        
+
         self.vel_ref = CubicSpline(t_nodes, vel)
+
+        
+
         self.acc_ref = CubicSpline(t_nodes, acc)
 
-        self.actual_periods += 1
-        print(f"[{ts()}] NEW SPLINE READY (T={self.T:.3f}s)")
+       
 
+       
+
+     
+
+        print(f"[{ts()}] NEW SPLINE READY (T={self.T:.3f}s)")
 
 
     def evaluate(self, t):
@@ -174,45 +196,7 @@ class OCPYoyoTrajectory:
 
 
 
-    # ------------------------------------------------------------------
-    def plot_segment(self, x0, dt=0.01):
-        """
-        Run one full trajectory segment:
-        - start solving the segment
-        - evaluate the reference over time
-        - plot the results
-        """
-        self.x0 = x0
-        print(f"[{ts()}] EVAL SEGMENT START")
-        self.start_segment_solve(x0)
-        if self.acados_error_flag==False:
-            times   = np.arange(0.0, self.T, dt)
-            results = []
 
-            for t in times:
-                time.sleep(0.02)  # simulate real-time evaluation
-                print(f"[{ts()}] t={t:.3f}s")
-                results.append(self.evaluate(t))
-
-            results = np.array(results)
-            
-
-            # Plotting
-            fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-            labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-
-            for ax, data, label in zip(axes, results[:, :3].T, labels):
-                ax.plot(times, data)
-                ax.set_ylabel(label)
-                ax.grid(True)
-
-            axes[-1].set_xlabel("Time [s]")
-            fig.suptitle(f"Sinusoidal Trajectory N={self.num_periods}")
-            plt.tight_layout()
-            plt.show()
-            
-        if self.actual_periods >= self.num_periods:
-            self.close()
 
 
     # ------------------------------------------------------------------
@@ -303,28 +287,6 @@ class SinusoidalTrajectory:
         status = 1.0 if t < self._t3 else 0.8
         return [pos, vel, acc, status,self.servo_flag]
 
-    # ------------------------------------------------------------------
-    def plot(self, dt=0.01):
-        """Plot position, velocity, and acceleration vs time."""
-        import numpy as np
-        import matplotlib.pyplot as plt
-
-        times   = np.arange(0.0, self._t3 + dt, dt)
-        results = np.array([self.evaluate(t) for t in times])
-
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle(f"Sinusoidal Trajectory  "
-                     f"(A={self.amplitude} m, f={self.frequency} Hz, "
-                     f"N={self.num_periods})")
-        plt.tight_layout()
-        plt.show()
 
 
 class TakeoffTrajectory:
@@ -398,28 +360,7 @@ class TakeoffTrajectory:
         return [pos, vel, acc, status,0]
 
     # ------------------------------------------------------------------
-    def plot_segment(self, dt=0.01):
-        """
-        Plot position, velocity, and acceleration over time.
-        """
-        import numpy as np
-        import matplotlib.pyplot as plt
 
-        times = np.arange(0.0, self.T + dt, dt)
-        results = np.array([self.evaluate(t) for t in times])
-
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle("Takeoff Trajectory")
-        plt.tight_layout()
-        plt.show()
 
 
 class LandingTrajectory:
@@ -583,18 +524,18 @@ class Orchestrator:
         self.ocp_timestamps=[]
         self.z_prev=None
         self.h_prev=None
-    def _check_emergency_by_state(self):
+    def _check_emergency_by_state(self,h_meas,z_meas):
 
         if self.sp is None:
             return (
-                self.x[2] > 2 or
+                self.x[2] > 1.8 or
                 g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.1
             )
         else:
             return (
-                self.x[2] > 2 or
+                self.x[2] > 1.8 or
                 g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.1 or
-                self.sp[0] > 2
+                self.sp[0] > 1.8 or h_meas>1.8 or z_meas < 0.1
             )
 
     def _init_orchestrator(self,t):
@@ -621,9 +562,9 @@ class Orchestrator:
             self.h_meas_points.append(h_meas)
             self.timestamps.append(t)
         return z_meas,h_meas
-    def _check_emergency(self,t,h_meas):
-        if self.status == "ocp_yoyo" and (
-            self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state()) or self.emergency_flag:
+    def _check_emergency(self,t,h_meas,z_meas):
+        if (self.status == "ocp_yoyo" or self.status == "debug") and  (
+            self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state(h_meas,z_meas) or self.emergency_flag):
             self._set_state(t,"emergency",self.landing)
             self.active_paradigm.T = 10
             # FEED_BACK
@@ -651,7 +592,6 @@ class Orchestrator:
                 )
                 self.hover.T = 0.5005
                 self.sp[-1] = 1
-                # FEED_BACK
                 
                 if not self.debug_flag:
                     self.ocp_yoyo.start_segment_solve(self.x)
@@ -711,7 +651,7 @@ class Orchestrator:
             if self.sp[3] < 1 and self.sp[3] > 0:
                 self.status = "done"
                 print(f"status : {self.status}")
-        elif self.status == "debug" or self.status== "ocp_yoyo":
+        elif self.status == "debug" or self.status== "ocp_yoyo" or self.status == "emergency" or self.status == "hover_release":
             if self.filter.collision_event:
                
                 self.collisions.append(t)
@@ -740,6 +680,7 @@ class Orchestrator:
         self.filter_outputs.append(x_est)
         self.filter_timestamps.append(t)
         self.x = np.concatenate([x_est.flatten(),[dt_min]])
+
     def evaluate(self, t, z_meas_param, h_meas_param):
         """
         Main orchestrator loop executed every control cycle.
@@ -757,7 +698,7 @@ class Orchestrator:
             return [0, 0, 0, 1, 0]
         if self.status == "init":
             self._init_orchestrator(t)
-        self._check_emergency(t,h_meas)
+        self._check_emergency(t,h_meas,z_meas)
         self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
         # Log setpoint and EKF output
         self.setpoints.append(self.sp)

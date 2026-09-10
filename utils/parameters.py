@@ -4,13 +4,13 @@ import math
 import os
 import csv
 # === Physical parameters ===
-L = 0.5             # Length of the pendulum or rope (meters)
-m = 0.066           # Mass (kg)
-r0 = 0.005          # Initial radius or reference length (meters)
-J = 6.908495504678889e-05     # Moment of inertia (kg*m^2)
-alpha = 3.72134120688951e-06   # Coefficent of the radius function
+L = 0.57            # Original is 0.81 # Length of the pendulum or rope (meters)
+m = 0.116           # Mass (kg)
+r0 = 0.01          # Initial radius or reference length (meters)
+J = 6.924419507358809e-05     # Moment of inertia (kg*m^2)
+alpha = 1.990009262634556e-06  # Coefficent of the radius function
 g = 9.81            # Gravitational acceleration (m/s^2)
-beta = 0.88         # Damping coefficient
+beta = 0.81         # Damping coefficient, we should decrease, the real measurments are extremely large.
 # === MPC parameters ===
 dt_max = 0.05       # Maximum allowed time step
 dt_min = 0.001      # Minimum allowed time step
@@ -19,24 +19,26 @@ N = 100              # Prediction horizon length (number of shooting nodes)
 U_min = -g           # Minimum control input
 U_max = 5.5          # Maximum control input
 
-h_min = 0.7         # Minimum height
+h_min = 0.6         # Minimum height
 h_max = 1.8         # Maximum height
-theta_max=(-r0+np.sqrt(r0**2-4*(-L*alpha/2)))/(2*alpha/2)
+# 0.1632 is the offset between the yoyo height and the drone height at the initial position 
+theta_max=(-r0+np.sqrt(r0**2-2*((0.1632-L)*alpha)))/alpha
 theta_min=-100
-theta_0=theta_max-16
 
 # === Initial values ===
-x0_val = np.array([theta_0, 0, 1, 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
+x0_val = np.array([-3.87734002e+00, 1.102649e+02, 1.0670928, -8.55314870e-03, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
+                                # x0=[4.20561876e+01 0.00000000e+00 1.06755923e+00 0.00000000e+00 jó
+                                # x0=[-3.87734002e+00  1.61802649e+02  1.06709285e+00 -8.55314870e-03 rossz
 x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipopt solver)
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
 theta_ref = 0
 theta_dot_ref = -110
-h_ref = 1
+h_ref = 1.
 h_dot_ref = 0.0
 h_tolarance = 0.1
 
-max_computing_time = 0.5     # Max time per ACADOS solve (seconds)
+max_computing_time = 0.08     # Max time per ACADOS solve (seconds)
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])
 # === Parameter dictionary for the Controller class ===
 params = {
@@ -67,16 +69,12 @@ simulation_time=5
 optitrack_ip = "192.168.2.141"
 dt_optitrack=1/120
 grav=9.81
-measurments_identification="measurements/identification/data"
+measurments_identification="measurements/identification/data/yoyo_v2"
 measurments_flight="measurements/real_flights"
 
 # === Parameters for the measurment
-measurment_time = 10
-z_ref = 0.425
-middle = [-0.16, -1.98]
-z_min = 0.1
-z_max = 1.5
-R = 0.15
+measurment_time = 20
+
 
 
 
@@ -111,7 +109,6 @@ def get_betas(data_dir):
     series_ids = np.array(series_ids)
     types = np.array(types)
 
-    # 🔥 CSAK DATA szűrés
     betas_data = betas[types == "data"]
 
     results = {

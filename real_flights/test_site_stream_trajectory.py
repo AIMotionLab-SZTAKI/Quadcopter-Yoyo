@@ -45,7 +45,7 @@ def on_press(key):
         if key == keyboard.Key.space:
             print("Spacebar pressed. Entering emergency landing...")
             exit_flag = True
-            return False  # Stop the listener
+            return True  # Stop the listener
     except Exception as e:
         print(f"Error: {e}")
 
@@ -88,13 +88,13 @@ if __name__ == "__main__":
 
     # Trajectory orchestrator: handles takeoff → hover → yoyo → landing
     trajectory = Orchestrator(
-        takeoff_duration=10.0,
-        hover_duration=2,
-        landing_duration=5.0,
-        hover_height=1.3,     # desired hover altitude [m]
-        num_periods=5,        # number of yoyo oscillations
+        takeoff_duration = 10.0,
+        hover_duration = 2,
+        landing_duration = 10.0,
+        hover_height = 1.17,     # desired hover altitude [m]
+        num_periods = 5,        # number of yoyo oscillations
 
-        debug_flag=False  
+        debug_flag = False  
                              
     )
 
@@ -112,11 +112,13 @@ if __name__ == "__main__":
     # ---------------------------------------------------------------------
     setpoint=np.array([0.0, 0.0, 0.0, 1.0, 0.0])  
     while setpoint[3] != 0:
-        
+        start = time.perf_counter()
         t, z, h = optitrack.get_measurement(shm.name, lock)
+        measurment_time = time.perf_counter()
         setpoint = trajectory.evaluate(cur_time - start_time, z, h)
-
+        setpoint_time = time.perf_counter()
         streamer.send(setpoint)
+        streamer_time = time.perf_counter()
         # Real-time timing control
         next_time += streaming_dt
         cur_time = time.time()
@@ -125,20 +127,23 @@ if __name__ == "__main__":
         if sleep_time > 0:
             time.sleep(sleep_time)
         else:
-            print("Could not be evaluated in real-time")
+            print(
+                f"Could not be evaluated in real-time "
+                f"(late by {-sleep_time * 1000:.2f} ms) | "
+                f"streamer time: {(streamer_time - setpoint_time) * 1000:.2f} ms | "
+                f"evaluate time: {(setpoint_time - measurment_time) * 1000:.2f} ms | "
+                f"measure time: {(measurment_time - start) * 1000:.2f} ms"
+            )
             next_time += streaming_dt
 
-        # Start emergency landing when SPACE is pressed
-        if exit_flag:
-            trajectory.emergency_flag=True
-            for _ in range(int(3 / streaming_dt)):
-                streamer.send([0.0, 0.0, 0.0, 1.0])
-                time.sleep(streaming_dt)
-            break
+
        
         # Start yoyo motion when ENTER is pressed
         if start_flag:
             trajectory.start_flag = True
+        if exit_flag:
+            trajectory.emergency_flag = True
+            
     streamer.send([0.0, 0.0, 0.0, 0.0])  # switch to idle mode
     time.sleep(0.5)
 
