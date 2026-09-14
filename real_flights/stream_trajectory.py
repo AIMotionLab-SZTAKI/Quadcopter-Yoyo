@@ -84,3 +84,4 @@ if __name__ == "__main__":
 
     optitrack.stop()
     optitrack.plot_tracking_error(trajectory, start_time)
+    

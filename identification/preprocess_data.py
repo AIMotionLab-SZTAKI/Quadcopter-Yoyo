@@ -96,7 +96,7 @@ def find_constant_region(z, window=20, tol=0.002, min_height=0.9):
     return 0
 
 
-def find_drop_region(z, window=10, tol=0.01):
+def find_drop_region(z, window=5, tol=0.01):
     """
     Detect the index where the signal starts dropping after a plateau.
     """
@@ -168,7 +168,7 @@ def compute_L(z):
     Compute L parameter from measured z: max minus mean of last 200 samples after drop.
     """
     drop_idx = find_drop_region(z)
-    return np.max(z[drop_idx:]) - np.mean(z[-100:])
+    return np.max(z[drop_idx:]) - np.min(z[drop_idx:])
 
 
 def compute_h(z):
@@ -256,12 +256,12 @@ def plot_measurement(z):
 
     drop_idx = find_drop_region(z)
     final_idx = get_final_index(z)
-    print(drop_idx,final_idx)
     collisions = get_collision_indices(z)
 
     t = np.arange(final_idx - drop_idx) * dt
 
     z_seg = z[drop_idx:final_idx]
+    
     z_dot = compute_derivative(z)
     z_dot_seg = z_dot[drop_idx:final_idx]
     fig, ax1 = plt.subplots(figsize=(12,5))
@@ -293,28 +293,3 @@ def plot_measurement(z):
     plt.show()
 
 
-def plot_all_measurements(data_dir):
-    z_list = load_csv_series(data_dir)
-    dt = 1/120
-
-
-    plt.figure(figsize=(12,5))
-    z_list[5]=z_list[5]+0.12
-    for i, z in enumerate(z_list):
-        drop_idx = find_drop_region(z,5,0.005)
-        final_idx = get_final_index(z)
-
-        t = np.arange(final_idx - drop_idx) * dt
-
-        plt.plot(t, z[drop_idx:final_idx], alpha=0.8, label=f"Trajectory {i+1}")
-
-    plt.xlabel("Time [s]")
-    plt.ylabel("z [m]")
-    plt.title("All trajectories in Scenario 2")
-    plt.grid(True)
-
-    # legend jobb felső sarok
-    plt.legend(loc="upper right")
-
-    plt.tight_layout()
-    plt.show()

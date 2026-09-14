@@ -12,7 +12,6 @@ from identification.preprocess_data import (
     get_final_index,
     compute_minimum_z
 )
-from utils.parameters import dt_optitrack as dt
 from utils.parameters import r0,m,alpha,J
 from state_estimation.kalman_filter import EKF
 
@@ -23,7 +22,7 @@ from state_estimation.kalman_filter import EKF
 # =========================
 # 🔹 DATA FIT CHECKER
 # =========================
-def open_loop_validation(z_i, alpha, m, J, r0, beta):
+def open_loop_validation(z_i, alpha, m, J, r0, beta, dt):
     """
     Simulate the model in open-loop and compare to measured z_i.
     """
@@ -42,7 +41,6 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta):
 
     L = compute_L(z_i)
     h = compute_h(z_i)
-
     # Time vector (THIS is what was missing)
     t = np.arange(len(z)) * dt
 
@@ -77,7 +75,7 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta):
 
         # State propagation
         if k < len(z) - 1:
-            x_next = rk4_step_theta(x, r0, alpha, m, J,0)
+            x_next = rk4_step_theta(x, r0, alpha, m, J,0,dt)
 
             # Collision handling
             if impact(h, z_model[k], L) and toggle:
@@ -106,7 +104,7 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta):
 # =========================
 # 🔹 PARAMETER FITTING
 # =========================
-def fit_parameters(Z_list):
+def fit_parameters(Z_list,dt):
     """
     Fit model parameters alpha, J, beta to multiple measured signals.
     
@@ -144,7 +142,6 @@ def fit_parameters(Z_list):
 
         L = compute_L(z)
         h = compute_h(z)
-
         theta_min = compute_theta(z_min, L, h, r0_var, alpha_var)
         collision_indices = get_collision_indices(z_flat)
 
@@ -193,7 +190,7 @@ def fit_parameters(Z_list):
 
             # --- Dynamics ---
             if k < len(z_flat) - 1:
-                x_next = rk4_step_theta(x_k, r0_var, alpha_var, m_var, J_var,0)
+                x_next = rk4_step_theta(x_k, r0_var, alpha_var, m_var, J_var,0,dt)
 
                 # --- Collision handling ---
                 if k in collision_indices:

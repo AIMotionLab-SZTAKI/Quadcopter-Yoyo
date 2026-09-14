@@ -1,10 +1,8 @@
 import numpy as np
 from matplotlib import pyplot as plt
 import casadi as ca
-from utils.parameters import dt_optitrack as dt
 from identification.dynamics import impact, g, rk4_step, radius, compute_theta
 from identification.preprocess_data import (
-    compute_L, compute_h,
     compute_derivative, find_drop_region,
     get_final_index
 )
@@ -42,12 +40,14 @@ class EKF:
         self.L = L
         self.dt = dt
         self.beta = beta
-    
+        self.z_prev = None
+        self.z_dot_prev = None
         # Toggle used to ensure impact reset happens only once per collision
         self.timer = 0
         # Initial state vector
         self.x = x0
         self.h = self.x[2]  # store h for impact detection
+        
 
         # Build Casadi Jacobian functions for F(x,u) and H(x)
         # These are symbolic functions that compute Jacobians efficiently at runtime.
@@ -62,18 +62,18 @@ class EKF:
         # Larger values → EKF trusts measurements more.
         # Smaller values → EKF trusts its model more.
         self.P = np.diag([
-            1e+1,   # theta uncertainty (small)
-            1e+2,   # theta_dot uncertainty (small)
-            1e-1,   # h uncertainty (slightly larger)
-            1e+1    # h_dot uncertainty
+            5e+4,   
+            5e+5,   
+            1e-1,  
+            1e+1    
         ])
 
         # Process noise covariance Q
         # This encodes how uncertain the dynamics model is.
         # Larger Q → EKF allows states to change more freely.
         self.Q = np.diag([
-            1.5e+1,   # theta process noise
-            1.5e+3,   # theta_dot process noise
+            5e+1,   # theta process noise
+            5e+1,   # theta_dot process noise
             1e-3,   # h process noise (very small)
             1e-2    # h_dot process noise (very small)
         ])
@@ -99,7 +99,7 @@ class EKF:
         """
         theta_dot = -self.x[1] * self.beta
         self.x[1] = theta_dot
-        self.x[0] = 0
+        
         self.P[0][0] *= 1.1
         self.P[1][1] *= 1.1
         
@@ -116,7 +116,7 @@ class EKF:
         u_sym = ca.SX.sym('u', 1)
 
         # Nonlinear dynamics
-        x_next = rk4_step(x_sym, self.r0, self.alpha, self.m, self.J, u_sym)
+        x_next = rk4_step(x_sym, self.r0, self.alpha, self.m, self.J, u_sym, self.dt)
 
         # Jacobian wrt state x
         F_expr = ca.jacobian(x_next, x_sym)
@@ -150,7 +150,8 @@ class EKF:
         P_k+1 = F_k P_k F_k^T + Q
         """
         # Nonlinear state propagation
-        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u)).flatten()
+      
+        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u, self.dt)).flatten()
 
         # Linearization at current state and input
         F = np.array(self.F_ca(self.x, u))
@@ -172,6 +173,7 @@ class EKF:
         h_meas – drone vertical position
         """
         # Predicted measurement
+        
         pred = g(self.x, self.L, self.r0, self.alpha)
         z_pred = float(pred[0])
         h_pred = float(pred[1])
@@ -192,16 +194,17 @@ class EKF:
         K = self.P @ H.T @ np.linalg.inv(S)
 
         # Impact detection and reset
-        if impact(h_measurement, z_measurement, self.L)  and self.timer > 50 and not self.start_flag:
+       
+        if impact(h_measurement, z_measurement ,self.L)  and self.timer > 10 and not self.start_flag:
             self.timer = 0
             self.reset()
-            print("collsion")
+            
             self.collision_event = True
            
         else:
             self.collision_event = False
-        self.timer += 1 
-        self.start_flag=False
+        self.timer += 1
+        self.start_flag = False
         # State update
         self.x = self.x + (K @ self.y)
 
@@ -214,9 +217,16 @@ class EKF:
         One full EKF iteration:
         - prediction using input u
         - update using measurements z and h
+        
         """
+        
         self.predict(u)
         self.update(z_measurement, h_measurement)
+        
+        self.z_prev = z_measurement
+        
+        self.z_dot_prev = (z_measurement - self.z_prev) / self.dt
+
         return self.x.copy()
     def plot_ekf_results_identification(self, z_meas, h_meas,h_ddot):
         """
@@ -302,7 +312,123 @@ class EKF:
 
         plt.tight_layout()
         plt.show()
+    def plot_ekf_states(self, z_meas, h_meas, h_ddot):
+        """
+        Plot EKF estimated states.
 
+        State vector:
+            x = [theta, theta_dot, h, h_dot]
+
+        theta     : yoyo angular position [rad]
+        theta_dot : yoyo angular velocity [rad/s]
+        h         : drone height [m]
+        h_dot     : drone vertical velocity [m/s]
+        """
+
+        # Cut region
+        start = find_drop_region(z_meas)
+        end = get_final_index(z_meas)
+
+        z_meas = z_meas[start:end]
+        h_meas = h_meas[start:end]
+        h_ddot = h_ddot[start:end]
+
+        # Initial state
+        theta0 = compute_theta(
+            z_meas[0],
+            self.L,
+            self.h,
+            self.r0,
+            self.alpha
+        )
+
+        theta_dot0 = 0.0
+        h0 = h_meas[0]
+        h_dot0 = 0.0
+
+        self.x = np.array([
+            theta0,
+            theta_dot0,
+            h0,
+            h_dot0
+        ])
+
+        # Storage for EKF states
+        theta_list = []
+        theta_dot_list = []
+        h_list = []
+        h_dot_list = []
+
+        # EKF loop
+        for k in range(len(z_meas)):
+
+            x_est = self.step(
+                z_meas[k],
+                h_meas[k],
+                h_ddot[k]
+            )
+
+            # Store estimated states
+            theta_list.append(x_est[0])
+            theta_dot_list.append(x_est[1])
+            h_list.append(x_est[2])
+            h_dot_list.append(x_est[3])
+
+        # Convert to numpy arrays
+        theta_list = np.array(theta_list)
+        theta_dot_list = np.array(theta_dot_list)
+        h_list = np.array(h_list)
+        h_dot_list = np.array(h_dot_list)
+
+        # Time axis
+        t = np.arange(len(theta_list)) * self.dt
+
+        # Plot
+        fig, ax = plt.subplots(4, 1, figsize=(12, 10), sharex=True)
+
+        # --- Theta ---
+        ax[0].plot(
+            t,
+            theta_list,
+            label=r"$\theta$"
+        )
+        ax[0].set_ylabel(r"$\theta$ [rad]")
+        ax[0].grid(True)
+        ax[0].legend()
+
+        # --- Theta dot ---
+        ax[1].plot(
+            t,
+            theta_dot_list,
+            label=r"$\dot{\theta}$"
+        )
+        ax[1].set_ylabel(r"$\dot{\theta}$ [rad/s]")
+        ax[1].grid(True)
+        ax[1].legend()
+
+        # --- Height ---
+        ax[2].plot(
+            t,
+            h_list,
+            label="$h$"
+        )
+        ax[2].set_ylabel("$h$ [m]")
+        ax[2].grid(True)
+        ax[2].legend()
+
+        # --- Height velocity ---
+        ax[3].plot(
+            t,
+            h_dot_list,
+            label=r"$\dot{h}$"
+        )
+        ax[3].set_ylabel(r"$\dot{h}$ [m/s]")
+        ax[3].set_xlabel("Time [s]")
+        ax[3].grid(True)
+        ax[3].legend()
+
+        plt.tight_layout()
+        plt.show()
     def plot_ekf_results_flight(self, z_meas, h_meas, h_ddot):
         """
         Visualize EKF flight results.

@@ -11,7 +11,7 @@ from crazyradio import Crazyradio
 from multiprocessing import shared_memory,Lock
 # Custom trajectory generator and orchestrator for drone/yoyo motion
 from trajectories import Orchestrator
-
+import matplotlib.pyplot as plt
 sys.path.insert(0, "/home/tomi/optitrack/libmotioncapture")
 
 import motioncapture
@@ -85,15 +85,15 @@ if __name__ == "__main__":
     listener.start()
 
     time.sleep(0.5)
-
+    streaming_dt = 0.02  # control loop period (50 Hz)
     # Trajectory orchestrator: handles takeoff → hover → yoyo → landing
     trajectory = Orchestrator(
         takeoff_duration = 10.0,
         hover_duration = 2,
         landing_duration = 10.0,
         hover_height = 1.17,     # desired hover altitude [m]
-        num_periods = 5,        # number of yoyo oscillations
-
+        num_periods = 10,        # number of yoyo oscillations
+        streaming_dt=streaming_dt,
         debug_flag = False  
                              
     )
@@ -102,7 +102,7 @@ if __name__ == "__main__":
     optitrack.start(shm_name=shm.name,
         lock=lock,)   # blocks until NatNet connection is ready
 
-    streaming_dt = 0.02  # control loop period (50 Hz)
+    
     start_time = time.time()
     cur_time = start_time
     next_time = start_time
@@ -111,7 +111,10 @@ if __name__ == "__main__":
     # Main control loop: runs until setpoint[3] becomes 0
     # ---------------------------------------------------------------------
     setpoint=np.array([0.0, 0.0, 0.0, 1.0, 0.0])  
+
     while setpoint[3] != 0:
+
+        
         start = time.perf_counter()
         t, z, h = optitrack.get_measurement(shm.name, lock)
         measurment_time = time.perf_counter()
@@ -156,4 +159,3 @@ if __name__ == "__main__":
     trajectory.plot_ocp_data()
     trajectory.save_for_filter_calibration()
     trajectory.save_for_real_flight_ocp()
-    

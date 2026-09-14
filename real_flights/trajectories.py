@@ -15,7 +15,7 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min
+from utils.parameters import N ,params,dt_min,dt_optitrack
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
@@ -154,7 +154,7 @@ class OCPYoyoTrajectory:
 
         
 
-        dt = 0.001
+        dt = 0.02
         self.T = len(pos) * dt
         t_nodes = np.arange(0, self.T, dt)
 
@@ -184,6 +184,7 @@ class OCPYoyoTrajectory:
         Evaluate the current spline at time t.
         If enough time passed, check for new worker results.
         """
+       
         if t >= self.max_computing_time:
             self._poll_worker_result()
 
@@ -470,7 +471,7 @@ class Orchestrator:
     """
 
     def __init__(self, takeoff_duration, hover_duration, landing_duration,
-                 hover_height, num_periods, debug_flag=True):
+        hover_height, num_periods, streaming_dt=0.02, debug_flag=True):
         # Predefined trajectory primitives
         self.takeoff   = TakeoffTrajectory(takeoff_duration, hover_height)
         self.hover     = HoverTrajectory(hover_duration, hover_height)
@@ -493,11 +494,10 @@ class Orchestrator:
                                           # period of the yoyo ocp
         self.actual_periods = self.ocp_yoyo.actual_periods
         self.num_periods = num_periods
-
+        self.dt = streaming_dt
         # Active trajectory generator (updated by state machine)
         self.active_paradigm = self.takeoff
         self.local_time_begin = 0         # timestamp of current segment start
-        self.constant_h=None
         # EKF instance for state estimation
         
 
@@ -585,11 +585,7 @@ class Orchestrator:
                 self._set_state(t,"hover_release",self.hover)
               
                 self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-                self.constant_h=h_meas
-                self.filter = EKF(
-                    params["r0"], params["alpha"], params["m"], params["J"],
-                    params["L"], 0.001, params["beta"], self.x[0:4]
-                )
+                
                 self.hover.T = 0.5005
                 self.sp[-1] = 1
                 
@@ -601,8 +597,11 @@ class Orchestrator:
             self.sp[-1] = 0
             
             if self.sp[3] < 1 and self.sp[3] > 0:
-                
-
+                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                self.filter = EKF(
+                    params["r0"], params["alpha"], params["m"], params["J"],
+                    params["L"], self.dt, params["beta"], self.x[0:4]
+                )
                 
                
                 if not self.debug_flag:
@@ -675,11 +674,10 @@ class Orchestrator:
         print(f"Status changed: {self.status}")
 
     def _update_state_by_EKF(self,t, z_meas, h_meas):
-        h_meas= self.constant_h
         x_est = self.filter.step(z_meas,h_meas,self.sp[2])
         self.filter_outputs.append(x_est)
         self.filter_timestamps.append(t)
-        self.x = np.concatenate([x_est.flatten(),[dt_min]])
+        self.x = np.concatenate([x_est.copy().flatten(),[dt_min]])
 
     def evaluate(self, t, z_meas_param, h_meas_param):
         """
@@ -693,6 +691,7 @@ class Orchestrator:
             6. Run EKF update
             7. Return current setpoint
         """
+        
         [z_meas,h_meas]=self._log_measurements(z_meas_param,h_meas_param,t)
         if z_meas is None or h_meas is None:
             return [0, 0, 0, 1, 0]
@@ -704,7 +703,7 @@ class Orchestrator:
         self.setpoints.append(self.sp)
        
         self._update_orchestrator_state_machine(t, z_meas, h_meas)
-        if self.status =="debug" or self.status =="ocp_yoyo" or self.status== "hover_release":  
+        if self.status =="debug" or self.status =="ocp_yoyo":  
             self._update_state_by_EKF(t,z_meas, h_meas)
         
         return self.sp

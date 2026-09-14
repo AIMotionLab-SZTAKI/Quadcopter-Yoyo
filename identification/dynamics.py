@@ -18,18 +18,13 @@ def radius(theta, r0, alpha):
     return r0 + alpha * theta
 
 
-def impact(h_measurement, z_measurement, z_prev, z_dot_prev):
+def impact(h_measurement, z_measurement,L):
     """
     Check if a collision occurs.
     
     Collision happens if the distance from z to the top h exceeds L.
     """
-    if z_prev is None:
-        return False
-    z_dot = (z_measurement - z_prev) / dt
-    if z_dot is None or z_dot_prev is None or z_prev is None:
-        return False
-    return z_dot - z_dot_prev > 0.3
+    return h_measurement -z_measurement > L - 0.015
 
 
 def compute_theta(z, L, h, r0, alpha):
@@ -110,7 +105,7 @@ def f_theta(x, r0, alpha, m, J, u=0):
 # 🔹 NUMERICAL INTEGRATION
 # =========================
 
-def rk4_step(x, r0, alpha, m, J, u):
+def rk4_step(x, r0, alpha, m, J, u, dt):
     """
     Single Runge-Kutta 4th order step for integrating dynamics.
     
@@ -123,7 +118,7 @@ def rk4_step(x, r0, alpha, m, J, u):
 
     return x + dt/6 * (k1 + 2*k2 + 2*k3 + k4)
 
-def rk4_step_theta(x, r0, alpha, m, J, u):
+def rk4_step_theta(x, r0, alpha, m, J, u, dt):
     """
     Single Runge-Kutta 4th order step for integrating dynamics.
     

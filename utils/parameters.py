@@ -4,13 +4,13 @@ import math
 import os
 import csv
 # === Physical parameters ===
-L = 0.57            # Original is 0.81 # Length of the pendulum or rope (meters)
+L = 0.56            # Original is 0.81 # Length of the pendulum or rope (meters)
 m = 0.116           # Mass (kg)
 r0 = 0.01          # Initial radius or reference length (meters)
-J = 6.924419507358809e-05     # Moment of inertia (kg*m^2)
-alpha = 1.990009262634556e-06  # Coefficent of the radius function
+J =  8.94683271823097e-05  # Moment of inertia (kg*m^2)
+alpha = 9.974811734154164e-05  # Coefficent of the radius function
 g = 9.81            # Gravitational acceleration (m/s^2)
-beta = 0.81         # Damping coefficient, we should decrease, the real measurments are extremely large.
+beta = 0.8244190948697441        # Damping coefficient, we should decrease, the real measurments are extremely large.
 # === MPC parameters ===
 dt_max = 0.05       # Maximum allowed time step
 dt_min = 0.001      # Minimum allowed time step
@@ -26,7 +26,7 @@ theta_max=(-r0+np.sqrt(r0**2-2*((0.1632-L)*alpha)))/alpha
 theta_min=-100
 
 # === Initial values ===
-x0_val = np.array([-3.87734002e+00, 1.102649e+02, 1.0670928, -8.55314870e-03, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
+x0_val = np.array([theta_max, 0, 1, 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
                                 # x0=[4.20561876e+01 0.00000000e+00 1.06755923e+00 0.00000000e+00 jó
                                 # x0=[-3.87734002e+00  1.61802649e+02  1.06709285e+00 -8.55314870e-03 rossz
 x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipopt solver)
