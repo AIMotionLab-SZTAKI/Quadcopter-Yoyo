@@ -91,7 +91,7 @@ if __name__ == "__main__":
         takeoff_duration = 10.0,
         hover_duration = 2,
         landing_duration = 10.0,
-        hover_height = 1.17,     # desired hover altitude [m]
+        hover_height = 1.2,     # desired hover altitude [m]
         num_periods = 10,        # number of yoyo oscillations
         streaming_dt=streaming_dt,
         debug_flag = False  

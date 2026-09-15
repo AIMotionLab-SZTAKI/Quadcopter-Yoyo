@@ -19,16 +19,18 @@ N = 100              # Prediction horizon length (number of shooting nodes)
 U_min = -g           # Minimum control input
 U_max = 5.5          # Maximum control input
 
-h_min = 0.6         # Minimum height
-h_max = 1.8         # Maximum height
+h_min = 0.65         # Minimum height
+h_max = 1.7         # Maximum height
 # 0.1632 is the offset between the yoyo height and the drone height at the initial position 
 theta_max=(-r0+np.sqrt(r0**2-2*((0.1632-L)*alpha)))/alpha
 theta_min=-100
 
 # === Initial values ===
-x0_val = np.array([theta_max, 0, 1, 0, dt_min])   # Initial state [theta, theta_dot, h, h_dot, dt]
-                                # x0=[4.20561876e+01 0.00000000e+00 1.06755923e+00 0.00000000e+00 jó
-                                # x0=[-3.87734002e+00  1.61802649e+02  1.06709285e+00 -8.55314870e-03 rossz
+x0_val = np.array([theta_max,  0,  1, 0, 1.00000000e-03])   # Initial state [theta, theta_dot, h, h_dot, dt]
+                                # x0 = [4.20561876e+01 0.00000000e+00 1.06755923e+00 0.00000000e+00 jó
+                                # x0 = [-3.87734002e+00  1.61802649e+02  1.06709285e+00 -8.55314870e-03 rossz ez 1.17 és href 1 (1.2 és href 1.1)
+                                # x0 = [2.11920300e+00  4.22237063e+01  7.53265315e-01 -4.14155607e-01 1.00000000e-03]
+                                # x0 = [-1.42011554e+00  5.23933785e+01  7.48846309e-01  7.96766889e-01 1.00000000e-03]
 x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipopt solver)
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
@@ -36,7 +38,7 @@ theta_ref = 0
 theta_dot_ref = -110
 h_ref = 1.
 h_dot_ref = 0.0
-h_tolarance = 0.1
+h_tolarance = 0.3
 
 max_computing_time = 0.08     # Max time per ACADOS solve (seconds)
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])

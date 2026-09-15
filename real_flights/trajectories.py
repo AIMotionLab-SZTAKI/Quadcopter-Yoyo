@@ -32,7 +32,6 @@ def solver_worker(x0, output_q, controller):
         # Run ACADOS solver
         pos, vel, acc = controller.solve()
         print(f"[{ts()}] Done EVENT-BASED WORKER")
-
         # Send successful result back to main process
         output_q.put({
             "pos": pos,
@@ -137,44 +136,35 @@ class OCPYoyoTrajectory:
 
             self.worker.join()
 
-           
-
-           
 
             self.worker = None
         except queue.Empty:
             return
           
 
-           
-
-
 
     def _update_splines(self, pos, vel, acc):
 
         
+        dt = 0.001
+        n = len(pos)
+        self.T = (n-1) * dt
+        t_nodes = np.linspace(0, self.T, n)
 
-        dt = 0.02
-        self.T = len(pos) * dt
-        t_nodes = np.arange(0, self.T, dt)
+    
+        try:
+            self.pos_ref = CubicSpline(t_nodes, pos)
+            self.vel_ref = CubicSpline(t_nodes, vel)
 
-        
+            self.acc_ref = CubicSpline(t_nodes, acc)
+        except Exception as e:
+            print(f"Spline construction failed: {e}")
+            self.acados_error_flag=True
+        if self.acados_error_flag:
+                self.worker.join()
+                self.worker = None
+                return
 
-        self.pos_ref = CubicSpline(t_nodes, pos)
-
-        
-
-        self.vel_ref = CubicSpline(t_nodes, vel)
-
-        
-
-        self.acc_ref = CubicSpline(t_nodes, acc)
-
-       
-
-       
-
-     
 
         print(f"[{ts()}] NEW SPLINE READY (T={self.T:.3f}s)")
 
