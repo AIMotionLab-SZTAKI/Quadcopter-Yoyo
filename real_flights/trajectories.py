@@ -15,7 +15,7 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min,dt_optitrack
+from utils.parameters import N ,params,dt_min
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
@@ -122,19 +122,20 @@ class OCPYoyoTrajectory:
             self.acados_error_flag = msg["emergency"]
 
             if self.acados_error_flag:
-                self.worker.join()
+                self.close()
                 self.worker = None
                 return
 
-            self._update_splines(
+            spline_result=self._update_splines(
                 msg["pos"],
                 msg["vel"],
                 msg["acc"]
             )
-
+            if spline_result is False:
+                self.acados_error_flag =True
            
 
-            self.worker.join()
+            self.close()
 
 
             self.worker = None
@@ -145,28 +146,29 @@ class OCPYoyoTrajectory:
 
     def _update_splines(self, pos, vel, acc):
 
-        
         dt = 0.001
         n = len(pos)
-        self.T = (n-1) * dt
+        self.T = (n - 1) * dt
+
         t_nodes = np.linspace(0, self.T, n)
 
-    
         try:
-            self.pos_ref = CubicSpline(t_nodes, pos)
-            self.vel_ref = CubicSpline(t_nodes, vel)
+            pos_ref = CubicSpline(t_nodes, pos)
+            vel_ref = CubicSpline(t_nodes, vel)
+            acc_ref = CubicSpline(t_nodes, acc)
 
-            self.acc_ref = CubicSpline(t_nodes, acc)
         except Exception as e:
-            print(f"Spline construction failed: {e}")
-            self.acados_error_flag=True
-        if self.acados_error_flag:
-                self.worker.join()
-                self.worker = None
-                return
+            print(f"[{ts()}] SPLINE CREATION FAILED: {e}")
+            return False
 
+        # Csak akkor írjuk felül a jelenlegi spline-okat,
+        # ha mindhárom sikeresen létrejött
+        self.pos_ref = pos_ref
+        self.vel_ref = vel_ref
+        self.acc_ref = acc_ref
 
         print(f"[{ts()}] NEW SPLINE READY (T={self.T:.3f}s)")
+        return True
 
 
     def evaluate(self, t):
@@ -467,7 +469,8 @@ class Orchestrator:
         self.hover     = HoverTrajectory(hover_duration, hover_height)
         self.landing   = LandingTrajectory(landing_duration, hover_height)
         self.ocp_yoyo  = OCPYoyoTrajectory(num_periods)
-
+        self.release_error_flag=False
+        self.release_timer=0
         # Optional sinusoidal debug trajectory (bypasses OCP)
         self.sinusoidal = SinusoidalTrajectory(
             takeoff_duration=0.0,
@@ -553,8 +556,13 @@ class Orchestrator:
             self.timestamps.append(t)
         return z_meas,h_meas
     def _check_emergency(self,t,h_meas,z_meas):
+        if  self.status =="hover" and self.release_error_flag:
+            self._set_state(t,"emergency",self.landing)
+            self.active_paradigm.T = 10
+            # FEED_BACK
+            self.active_paradigm.hover_height = h_meas
         if (self.status == "ocp_yoyo" or self.status == "debug") and  (
-            self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state(h_meas,z_meas) or self.emergency_flag):
+            self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state(h_meas,z_meas) or self.emergency_flag or self.release_error_flag):
             self._set_state(t,"emergency",self.landing)
             self.active_paradigm.T = 10
             # FEED_BACK
@@ -670,6 +678,7 @@ class Orchestrator:
         self.x = np.concatenate([x_est.copy().flatten(),[dt_min]])
 
     def evaluate(self, t, z_meas_param, h_meas_param):
+       
         """
         Main orchestrator loop executed every control cycle.
         Steps:
@@ -680,7 +689,8 @@ class Orchestrator:
             5. Run state transitions
             6. Run EKF update
             7. Return current setpoint
-        """
+        """ 
+
         
         [z_meas,h_meas]=self._log_measurements(z_meas_param,h_meas_param,t)
         if z_meas is None or h_meas is None:
@@ -688,6 +698,19 @@ class Orchestrator:
         if self.status == "init":
             self._init_orchestrator(t)
         self._check_emergency(t,h_meas,z_meas)
+        if self.status =="hover":
+            if h_meas-z_meas> 0.2:
+                print("Release error, the yoyo relleased to soon.")
+                self.release_error_flag=True
+
+        if self.status =="ocp_yoyo" or self.status =="debug":
+            if h_meas-z_meas< 0.18:
+                self.release_timer+=1
+            elif h_meas-z_meas> 0.2:
+                self.release_timer=0
+            if self.release_timer>10:
+                print("Release error, the yoyo did not released.")
+                self.release_error_flag=True
         self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
         # Log setpoint and EKF output
         self.setpoints.append(self.sp)
@@ -834,7 +857,6 @@ class Orchestrator:
         # Plot collisions
         
         for collision_time in self.collisions:
-            print(collision_time)
             for ax in axs:
                 ax.axvline(
                     collision_time,

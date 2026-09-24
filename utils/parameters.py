@@ -4,7 +4,7 @@ import math
 import os
 import csv
 # === Physical parameters ===
-L = 0.56            # Original is 0.81 # Length of the pendulum or rope (meters)
+L = 0.656            # Original is 0.81 # Length of the pendulum or rope (meters)
 m = 0.116           # Mass (kg)
 r0 = 0.01          # Initial radius or reference length (meters)
 J =  8.94683271823097e-05  # Moment of inertia (kg*m^2)
@@ -19,8 +19,8 @@ N = 100              # Prediction horizon length (number of shooting nodes)
 U_min = -g           # Minimum control input
 U_max = 5.5          # Maximum control input
 
-h_min = 0.65         # Minimum height
-h_max = 1.7         # Maximum height
+h_min = 0.75         # Minimum height
+h_max = 1.5         # Maximum height
 # 0.1632 is the offset between the yoyo height and the drone height at the initial position 
 theta_max=(-r0+np.sqrt(r0**2-2*((0.1632-L)*alpha)))/alpha
 theta_min=-100
@@ -36,7 +36,7 @@ x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial s
 # === Target (reference) state ===
 theta_ref = 0
 theta_dot_ref = -110
-h_ref = 1.
+h_ref = 1
 h_dot_ref = 0.0
 h_tolarance = 0.3
 

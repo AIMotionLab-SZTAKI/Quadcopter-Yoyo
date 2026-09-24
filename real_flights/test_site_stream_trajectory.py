@@ -94,7 +94,7 @@ if __name__ == "__main__":
         hover_height = 1.2,     # desired hover altitude [m]
         num_periods = 10,        # number of yoyo oscillations
         streaming_dt=streaming_dt,
-        debug_flag = False  
+        debug_flag = True  
                              
     )
 
@@ -113,12 +113,15 @@ if __name__ == "__main__":
     setpoint=np.array([0.0, 0.0, 0.0, 1.0, 0.0])  
 
     while setpoint[3] != 0:
-
+        
         
         start = time.perf_counter()
         t, z, h = optitrack.get_measurement(shm.name, lock)
+        
         measurment_time = time.perf_counter()
+       
         setpoint = trajectory.evaluate(cur_time - start_time, z, h)
+            
         setpoint_time = time.perf_counter()
         streamer.send(setpoint)
         streamer_time = time.perf_counter()
