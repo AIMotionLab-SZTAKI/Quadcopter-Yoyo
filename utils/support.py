@@ -7,7 +7,7 @@ import numpy as np
 from typing import Union
 from scipy.interpolate import CubicSpline
 from datetime import datetime
-
+from utils.parameters import params
 # --- Dynamics: RK4 integrator --- # Casadi compatible rk4 stepper function
 def rk4_step_CasADi(state, u, dt,J=J,alpha=alpha):
     # Unpack state vector
@@ -462,59 +462,3 @@ def get_energies(x_opt):
     plt.grid()
     plt.show()
     return np.array(K), np.array(P), np.array(L)
-def plot_trajectory_experiments(B, E, Js, alphas):
-    """
-    B: list of lists (beta samples per run)
-    E: list (error per run)
-    Js: list (J per run)
-    alphas: list (alpha per run)
-    """
-
-    # --- Flatten beta ---
-    B_flat = np.concatenate(B)
-
-    fig = plt.figure(figsize=(14, 10), constrained_layout=True)
-
-    # =========================
-    # 1. Error per run
-    # =========================
-    ax1 = plt.subplot(2, 2, 1)
-    ax1.plot(E, marker='o')
-    ax1.set_title("Error per run")
-    ax1.set_xlabel("Run index")
-    ax1.set_ylabel("Error")
-    ax1.grid()
-
-    # =========================
-    # 2. Beta distribution
-    # =========================
-    ax2 = plt.subplot(2, 2, 2)
-    ax2.hist(B_flat, bins=30)
-    ax2.axvline(stats["beta_avg"], color='red', linestyle='--', label=f"Beta avg: {stats["beta_avg"]:.4f}")
-    ax2.set_title("Beta distribution")
-    ax2.set_xlabel("beta")
-    ax2.set_ylabel("count")
-    ax2.grid()
-
-    ax3 = plt.subplot(2, 2, 3)
-
-    runs = np.arange(len(Js))
-
-    ax3.plot(runs, Js, marker='o', label="J_k")
-    ax3.axhline(J_mean, color='red', linestyle='--')
-    ax3.set_xlabel("Run index")
-    ax3.set_ylabel("Parameter value")
-    ax3.set_title("J over runs")
-    ax3.legend()
-    ax3.grid()
-    
-    ax4 = plt.subplot(2, 2, 4)
-    ax4.plot(runs, alphas, marker='o', label="alpha_k")
-    ax4.axhline(alpha_mean, color='red', linestyle='--')
-    ax4.set_title("alpha over runs")
-    ax4.set_xlabel("Run index")
-    ax4.set_ylabel("Parameter value")
-    ax4.legend()
-    ax4.grid()
-
-    plt.show()

@@ -91,10 +91,10 @@ if __name__ == "__main__":
         takeoff_duration = 10.0,
         hover_duration = 2,
         landing_duration = 10.0,
-        hover_height = 1.2,     # desired hover altitude [m]
+        hover_height = 1.25,     # desired hover altitude [m]
         num_periods = 10,        # number of yoyo oscillations
         streaming_dt=streaming_dt,
-        debug_flag = True  
+        debug_flag = False  
                              
     )
 
@@ -154,6 +154,7 @@ if __name__ == "__main__":
     time.sleep(0.5)
 
     optitrack.stop(shm.name)
+    trajectory.ocp_yoyo.close()  # stop the ACADOS worker process
     # Plot debugging outputs
     trajectory.plot_setpoints() # DEBUG the correctness of the setpoints
     trajectory.plot_z_meas_vs_z_pred()

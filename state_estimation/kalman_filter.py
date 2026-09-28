@@ -40,8 +40,7 @@ class EKF:
         self.L = L
         self.dt = dt
         self.beta = beta
-        self.z_prev = None
-        self.z_dot_prev = None
+  
         # Toggle used to ensure impact reset happens only once per collision
         self.timer = 0
         # Initial state vector
@@ -149,13 +148,14 @@ class EKF:
         x_k+1 = f(x_k, u_k)
         P_k+1 = F_k P_k F_k^T + Q
         """
-        # Nonlinear state propagation
-      
-        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u, self.dt)).flatten()
+       
+        
 
         # Linearization at current state and input
         F = np.array(self.F_ca(self.x, u))
-
+        # Nonlinear state propagation
+      
+        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u, self.dt)).flatten()
         # Covariance propagation
         self.P = F @ self.P @ F.T + self.Q
 
@@ -223,10 +223,9 @@ class EKF:
         self.predict(u)
         self.update(z_measurement, h_measurement)
         
-        self.z_prev = z_measurement
         
-        self.z_dot_prev = (z_measurement - self.z_prev) / self.dt
-
+        
+       
         return self.x.copy()
     def plot_ekf_results_identification(self, z_meas, h_meas,h_ddot):
         """
@@ -241,7 +240,7 @@ class EKF:
 
         z_meas = z_meas[start:end]
         h_meas = h_meas[start:end]
-
+        h_ddot = h_ddot[start:end]
         # Initial state
         theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
         theta_dot0 =  0

@@ -15,46 +15,62 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min
+from utils.parameters import N ,params,dt_min,h_max,h_min
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
 
 
-def solver_worker(x0, output_q, controller):
-    # Background process that solves one OCP segment.
-    # Runs ACADOS with initial state x0 and returns pos/vel/acc splines.
-
-    controller.x0_val = x0
+def solver_worker_loop(request_q, output_q):
+    # Persistent background process that solves the OCP segments.
+    # It is started once, before the flight, so no fork/join happens
+    # inside the real-time loop. The controller (and its warm-start
+    # parameters dt_old_param / u_old_param) lives only in this process.
 
     try:
-        # Run ACADOS solver
-        pos, vel, acc = controller.solve()
-        print(f"[{ts()}] Done EVENT-BASED WORKER")
-        # Send successful result back to main process
-        output_q.put({
-            "pos": pos,
-            "vel": vel,
-            "acc": acc,
-            "emergency": False,
-            "timestamp": time.time()
-        })
-
+        controller = Controller_Acados(None, N, params)
     except Exception as e:
-        # ACADOS failed → emergency fallback
-        print(f"[{ts()}] WORKER SOLVE FAILED – EMERGENCY MODE: {e}")
-      
-        output_q.put({
-            "emergency": True,
-            "error": str(e),
-        })
+        output_q.put({"ready": False, "error": str(e)})
+        return
+    output_q.put({"ready": True})
+
+    while True:
+        request = request_q.get()
+        if request is None:             # shutdown request
+            break
+        request_id, x0 = request
+        controller.x0_val = x0
+
+        try:
+            # Run ACADOS solver
+            pos, vel, acc = controller.solve()
+            print(f"[{ts()}] Done EVENT-BASED WORKER")
+            # Send successful result back to main process
+            output_q.put({
+                "id": request_id,
+                "pos": pos,
+                "vel": vel,
+                "acc": acc,
+                "emergency": False,
+                "timestamp": time.time()
+            })
+
+        except Exception as e:
+            # ACADOS failed → emergency fallback
+            print(f"[{ts()}] WORKER SOLVE FAILED – EMERGENCY MODE: {e}")
+
+            output_q.put({
+                "id": request_id,
+                "emergency": True,
+                "error": str(e),
+            })
 
 class OCPYoyoTrajectory:
     """
     Manages event-based MPC trajectory segments.
-    First segment is solved synchronously.
-    Later segments are solved asynchronously in a worker process.
+    Segments are solved asynchronously in one persistent worker process,
+    which is started in the constructor (before the flight).
     """
 
     def __init__(self, num_periods):
@@ -63,85 +79,78 @@ class OCPYoyoTrajectory:
         self.x0 = None                          # initial state for each segment
         self.acados_error_flag = False          # emergency flag
 
-        # Main ACADOS controller instance
-        self.controller = Controller_Acados(self.x0, N, params)
-
         # Cubic spline references for pos/vel/acc
         self.pos_ref = None
         self.vel_ref = None
         self.acc_ref = None
 
-        self.worker_done = False         # async worker finished?
-                                   
         self.max_computing_time = params["max_computing_time"]    # minimum time before switching
         self.T = self.max_computing_time
+
         # Async worker communication
+        self.request_q = Queue()
         self.output_q = Queue()
-        self.worker = None
+        self.request_id = 0                     # id of the latest solve request
+        self.pending = False                    # waiting for a worker result?
+
+        self.worker = Process(
+            target=solver_worker_loop,
+            args=(self.request_q, self.output_q),
+            daemon=True
+        )
+        self.worker.start()
+
+        # Block until the worker has built the ACADOS solver
+        msg = self.output_q.get()
+        if not msg["ready"]:
+            raise RuntimeError(f"ACADOS worker could not start: {msg['error']}")
 
 
     def start_segment_solve(self, x0):
         """
-        Start solving the next OCP segment.
-        First segment → synchronous solve.
-        Later segments → asynchronous worker process.
+        Send a new OCP segment to the persistent worker (non-blocking).
         """
         self.x0 = x0
-        self.controller.x0_val = x0
 
         if self.actual_periods == 0:
             self.pos_ref = lambda t: x0[2]
             self.vel_ref = lambda t: 0.0
             self.acc_ref = lambda t: 0.0
-            
-            
-       
-        # Later segments solved asynchronously
-        print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
-        self.output_q = Queue()
 
-        self.worker = Process(
-            target=solver_worker,
-            args=(x0, self.output_q, self.controller),
-            daemon=True
-        )
-        self.worker.start()
+        print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
+        self.request_id += 1
+        self.request_q.put((self.request_id, x0))
+        self.pending = True
         self.actual_periods += 1
 
 
     def _poll_worker_result(self):
 
-        if self.worker is None:
+        if not self.pending:
             return
-
-       
 
         try:
             msg = self.output_q.get_nowait()
-           
-            self.acados_error_flag = msg["emergency"]
-
-            if self.acados_error_flag:
-                self.close()
-                self.worker = None
-                return
-
-            spline_result=self._update_splines(
-                msg["pos"],
-                msg["vel"],
-                msg["acc"]
-            )
-            if spline_result is False:
-                self.acados_error_flag =True
-           
-
-            self.close()
-
-
-            self.worker = None
         except queue.Empty:
             return
-          
+
+        # Result of an older request that was superseded → ignore it
+        if msg["id"] != self.request_id:
+            return
+
+        self.pending = False
+        self.acados_error_flag = msg["emergency"]
+        if self.acados_error_flag:
+            print(f"[{ts()}] ACADOS ERROR: {msg['error']}")
+            return
+
+        spline_result = self._update_splines(
+            msg["pos"],
+            msg["vel"],
+            msg["acc"]
+        )
+        if spline_result is False:
+            self.acados_error_flag = True
 
 
     def _update_splines(self, pos, vel, acc):
@@ -176,7 +185,7 @@ class OCPYoyoTrajectory:
         Evaluate the current spline at time t.
         If enough time passed, check for new worker results.
         """
-       
+
         if t >= self.max_computing_time:
             self._poll_worker_result()
 
@@ -187,18 +196,18 @@ class OCPYoyoTrajectory:
         status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status ,0]
 
-
-
-
-
-
     # ------------------------------------------------------------------
     def close(self):
         """
-        Clean up worker process if still running.
+        Stop the worker process. Call only after the flight, never inside
+        the real-time loop.
         """
-        if self.worker is not None:
-            self.worker.join()
+        if self.worker is not None and self.worker.is_alive():
+            self.request_q.put(None)
+            self.worker.join(timeout=2.0)
+            if self.worker.is_alive():
+                self.worker.terminate()
+        self.worker = None
 class SinusoidalTrajectory:
     """
     Vertical trajectory: takeoff → sinusoidal hover → land.
@@ -517,18 +526,30 @@ class Orchestrator:
         self.ocp_timestamps=[]
         self.z_prev=None
         self.h_prev=None
+        self.filter=None
     def _check_emergency_by_state(self,h_meas,z_meas):
 
+
         if self.sp is None:
+            if self.x[2] > h_max:
+                print("The drone height is exceed the h_max by the measuremnt")
+            if  g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17:
+                print("The yoyo height below is then the platform")          
             return (
-                self.x[2] > 1.8 or
-                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.1
+                self.x[2] > h_max or
+                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17
             )
         else:
+            if self.x[2] > h_max or h_meas>h_max:
+                print("The drone height is exceed the h_max by the measuremnt")
+            if  g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17 or z_meas < 0.17:
+                print("The yoyo height below is then the platform")
+            if self.sp[0] > h_max:
+                print("The drone height is exceed the h_max by the control")
             return (
-                self.x[2] > 1.8 or
-                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.1 or
-                self.sp[0] > 1.8 or h_meas>1.8 or z_meas < 0.1
+                self.x[2] > h_max or
+                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17 or
+                self.sp[0] > h_max or h_meas>h_max or z_meas < 0.17
             )
 
     def _init_orchestrator(self,t):
@@ -568,6 +589,12 @@ class Orchestrator:
             # FEED_BACK
             self.active_paradigm.hover_height = h_meas
     def _update_orchestrator_state_machine(self, t, z_meas, h_meas):
+        # Log collisions (separate from the transition chain, so it does not
+        # block the ocp_yoyo / emergency transitions below)
+        if self.filter is not None and (self.status == "debug" or self.status== "ocp_yoyo" or self.status == "emergency" or self.status == "hover_release"):
+            if self.filter.collision_event:
+
+                self.collisions.append(t)
 
         # TAKEOFF → HOVER
         if self.status == "takeoff":
@@ -575,9 +602,14 @@ class Orchestrator:
             if self.sp[3] < 1 and self.sp[3] > 0:  # segment finished
                 self._set_state(t,"hover",self.hover)
 
+
         # HOVER → OCP YOYO
         # Start first OCP solve
         elif self.status == "hover":
+            if h_meas-z_meas> 0.2:
+                print("Release error, the yoyo relleased to soon.")
+                self.release_error_flag=True
+
             if (self.sp[3] < 1 and self.sp[3] > 0) and self.start_flag:
                 
                 self._set_state(t,"hover_release",self.hover)
@@ -612,25 +644,19 @@ class Orchestrator:
                     self.active_paradigm.T = 10
 
                     
-
+        
         # OCP YOYO → next OCP or LANDING
         elif self.status == "ocp_yoyo":
             self.actual_periods = self.ocp_yoyo.actual_periods
-
+            
             # Continue solving next OCP segment 
-            # TODO: This is not a good conditon in real flight.
-            # The output of EKF filter will decide when the
-            # nect cycle begins not the sp, it is need to be REVISITED
-            #  is the indicator when the collision is happening
             if self.filter.collision_event is True and self.actual_periods < self.num_periods:
                 self.local_time_begin = t
                 #EKF is used to feedback the controller
                 self.ocp_yoyo.start_segment_solve(self.x)
             
             # All OCP segments completed → landing
-            # TODO
-            # The problem is the same as in the previous if condition
-            # (self.filter.toggle is False) is the indicator when the collision is happening
+          
             if self.filter.collision_event is True  and self.actual_periods == self.num_periods:
                 self._set_state(t,"landing",self.landing)
                 self.active_paradigm.hover_height=self.x[2]
@@ -648,18 +674,21 @@ class Orchestrator:
             if self.sp[3] < 1 and self.sp[3] > 0:
                 self.status = "done"
                 print(f"status : {self.status}")
-        elif self.status == "debug" or self.status== "ocp_yoyo" or self.status == "emergency" or self.status == "hover_release":
-            if self.filter.collision_event:
-               
-                self.collisions.append(t)
-            if self.sp[3] < 1 and self.sp[3] > 0:
-                self._set_state(t,"landing",self.landing)
-                self.active_paradigm.T = 7
 
         # DONE → idle setpoint
         elif self.status == "done":
             self.sp = [0, 0, 0, 0, 0]
         if self.status == "ocp_yoyo" or self.status =="debug":
+            if h_meas-z_meas>params["L"]+0.1:
+                print("The yoyo detach from the drone")
+                self.emergency_flag=True
+            if h_meas-z_meas< 0.18:
+                self.release_timer+=1
+            elif h_meas-z_meas> 0.2:
+                self.release_timer=0
+            if self.release_timer>10:
+                print("Release error, the yoyo did not released.")
+                self.release_error_flag=True
             self.ocp_h_meas_points.append(h_meas)
             self.ocp_z_meas_points.append(z_meas)
             self.ocp_h_ddot_points.append(self.sp[2])
@@ -691,26 +720,14 @@ class Orchestrator:
             7. Return current setpoint
         """ 
 
-        
+       
         [z_meas,h_meas]=self._log_measurements(z_meas_param,h_meas_param,t)
         if z_meas is None or h_meas is None:
             return [0, 0, 0, 1, 0]
         if self.status == "init":
             self._init_orchestrator(t)
         self._check_emergency(t,h_meas,z_meas)
-        if self.status =="hover":
-            if h_meas-z_meas> 0.2:
-                print("Release error, the yoyo relleased to soon.")
-                self.release_error_flag=True
-
-        if self.status =="ocp_yoyo" or self.status =="debug":
-            if h_meas-z_meas< 0.18:
-                self.release_timer+=1
-            elif h_meas-z_meas> 0.2:
-                self.release_timer=0
-            if self.release_timer>10:
-                print("Release error, the yoyo did not released.")
-                self.release_error_flag=True
+       
         self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
         # Log setpoint and EKF output
         self.setpoints.append(self.sp)

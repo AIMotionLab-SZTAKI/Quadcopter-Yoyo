@@ -253,7 +253,7 @@ class YoyoBumblebee1DOF_MPC(bumblebee.Bumblebee):
         else:
             self.T = self.m_yoyo * (
                 cur_acc[2] +
-                (self.alpha * self.theta_dot ** 2) * (self.r_theta * self.theta_ddot)
+                (self.alpha * self.theta_dot ** 2) + (self.r_theta * self.theta_ddot)
             )
         state=np.vstack((self.theta, self.theta_dot, self.h, self.h_dot))
         next_state, _ =rk4_step(state,self.h_ddot,self.dt)
