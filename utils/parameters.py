@@ -4,13 +4,13 @@ import math
 import os
 import csv
 # === Physical parameters ===
-L = 0.46            # Original is 0.81 # Length of the pendulum or rope (meters)
-m = 0.116           # Mass (kg)
+L = 0.47275            # Original is 0.81 # Length of the pendulum or rope (meters)
+m = 0.111           # Mass (kg)
 r0 = 0.01          # Initial radius or reference length (meters)
-J =  8.94683271823097e-05  # Moment of inertia (kg*m^2)
-alpha = 9.974811734154164e-05  # Coefficent of the radius function
+J =  6.316675860284907e-05  # Moment of inertia (kg*m^2)
+alpha = 9.99999901770664e-07  # Coefficent of the radius function
 g = 9.81            # Gravitational acceleration (m/s^2)
-beta = 0.8244190948697441        # Damping coefficient, we should decrease, the real measurments are extremely large.
+beta = 0.7734400259017434       # Damping coefficient, we should decrease, the real measurments are extremely large.
 # === MPC parameters ===
 dt_max = 0.05       # Maximum allowed time step
 dt_min = 0.001      # Minimum allowed time step
@@ -19,7 +19,7 @@ N = 100              # Prediction horizon length (number of shooting nodes)
 U_min = -g           # Minimum control input
 U_max = 5.5          # Maximum control input
 
-h_min = 0.65         # Minimum height
+h_min = 0.60         # Minimum height
 h_max = 1.5         # Maximum height
 # 0.1632 is the offset between the yoyo height and the drone height at the initial position 
 theta_max=(-r0+np.sqrt(r0**2-2*((0.1632-L)*alpha)))/alpha
@@ -38,7 +38,7 @@ x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial s
 # === Target (reference) state ===
 theta_ref = 0
 theta_dot_ref = -110
-h_ref = 1.1
+h_ref = 1.15
 h_dot_ref = 0.0
 h_tolarance = 0.45
 
@@ -73,11 +73,11 @@ simulation_time=5
 optitrack_ip = "192.168.2.141"
 dt_optitrack=1/120
 grav=9.81
-measurments_identification="measurements/identification/data/yoyo_v2"
+measurments_identification="measurements/identification/data/yoyo_v3"
 measurments_flight="measurements/real_flights"
 
 # === Parameters for the measurment
-measurment_time = 20
+measurment_time = 30
 
 
 

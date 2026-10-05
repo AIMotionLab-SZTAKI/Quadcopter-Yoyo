@@ -522,6 +522,7 @@ class Orchestrator:
         self.ocp_z_meas_points=[]
         self.ocp_h_meas_points=[]
         self.ocp_h_ddot_points=[]
+        self.ocp_setpoints=[]
         self.ocp_filter_outputs=[]
         self.ocp_timestamps=[]
         self.z_prev=None
@@ -661,6 +662,11 @@ class Orchestrator:
                 self._set_state(t,"landing",self.landing)
                 self.active_paradigm.hover_height=self.x[2]
 
+
+        elif self.status =="debug":
+            if self.sp[3]<1 and self.sp[3] > 0:
+                self._set_state(t,"landing",self.landing)
+                self.active_paradigm.hover_height=self.x[2]
         # LANDING → DONE
         elif self.status == "landing":
             if self.sp[3]<1 and self.sp[3] > 0:
@@ -678,6 +684,10 @@ class Orchestrator:
         # DONE → idle setpoint
         elif self.status == "done":
             self.sp = [0, 0, 0, 0, 0]
+
+
+        # Yoyo, detach system checks
+
         if self.status == "ocp_yoyo" or self.status =="debug":
             if h_meas-z_meas>params["L"]+0.1:
                 print("The yoyo detach from the drone")
@@ -692,6 +702,7 @@ class Orchestrator:
             self.ocp_h_meas_points.append(h_meas)
             self.ocp_z_meas_points.append(z_meas)
             self.ocp_h_ddot_points.append(self.sp[2])
+            self.ocp_setpoints.append(list(self.sp))
             self.ocp_filter_outputs.append(self.x[0:4])
             self.ocp_timestamps.append(t)
     def _set_state(self,t,status,paradigm):
@@ -719,8 +730,8 @@ class Orchestrator:
             6. Run EKF update
             7. Return current setpoint
         """ 
+    
 
-       
         [z_meas,h_meas]=self._log_measurements(z_meas_param,h_meas_param,t)
         if z_meas is None or h_meas is None:
             return [0, 0, 0, 1, 0]
@@ -945,6 +956,13 @@ class Orchestrator:
         np.savetxt(os.path.join(save_dir, "times.csv"), self.ocp_timestamps, delimiter=",")
         np.savetxt(os.path.join(save_dir, "h_ddot.csv"), ocp_h_ddot, delimiter=",")
         np.savetxt(os.path.join(save_dir, "states.csv"), ocp_states, delimiter=",")
+    def save_setpoints(self):
+        save_dir = "measurements/real_flights/ocp/"
+        os.makedirs(save_dir, exist_ok=True)
+        # Logged together with the other OCP data, so the rows match times.csv
+        ocp_setpoints = np.array(self.ocp_setpoints)
+        np.savetxt(os.path.join(save_dir, "setpoints.csv"), ocp_setpoints, delimiter=",")
+
 
     def plot_ocp_data(self):
         """Plot OCP measurements, control input and EKF states."""

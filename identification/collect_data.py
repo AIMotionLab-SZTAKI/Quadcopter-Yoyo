@@ -17,7 +17,7 @@ def filter_points(points, middle, z_min, z_max, R):
     return [p[2] for p in points if is_in_roi(p, middle, z_min, z_max, R)]
 def measure_z(points, middle, z_min, z_max, R,z_prev=None):
     candidates=filter_points(points, middle, z_min, z_max, R)
-    if candidates == None and z_prev !=None:
+    if candidates ==[] and z_prev !=None:
         candidates=z_prev
     return np.mean(candidates)
 

@@ -92,7 +92,7 @@ if __name__ == "__main__":
         hover_duration = 2,
         landing_duration = 10.0,
         hover_height = 1.25,     # desired hover altitude [m]
-        num_periods = 10,        # number of yoyo oscillations
+        num_periods = 15,        # number of yoyo oscillations
         streaming_dt=streaming_dt,
         debug_flag = False  
                              
@@ -163,3 +163,4 @@ if __name__ == "__main__":
     trajectory.plot_ocp_data()
     trajectory.save_for_filter_calibration()
     trajectory.save_for_real_flight_ocp()
+    trajectory.save_setpoints()
