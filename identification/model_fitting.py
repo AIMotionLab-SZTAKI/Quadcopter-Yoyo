@@ -65,6 +65,14 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta, dt):
     simulated from theta_0 = theta(z_release), theta_dot_0 = 0. Only this
     initial state comes from the data.
     """
+    plt.rcParams.update({
+    "font.size": 16,
+    "axes.titlesize": 16,   # plot title 12 pt
+    "axes.labelsize": 16,
+    "xtick.labelsize": 16,
+    "ytick.labelsize": 16,
+    "legend.fontsize": 16,
+    })
 
     drop = extract_drop(z_i, dt)
     z, h, L = drop["z"], drop["h"], drop["L"]
@@ -103,7 +111,7 @@ def open_loop_validation(z_i, alpha, m, J, r0, beta, dt):
     plt.plot(t[measured_bounces], z[measured_bounces], "ro", label="Measured bounces")
     plt.plot(t[bounce_indices], z_model[bounce_indices], "kx", label="Model bounces")
     plt.legend()
-    plt.title(f"Long-horizon Data Fit Validation (RMS {rms * 1000:.1f} mm)")
+    plt.title(f"Model validation on trajectory 5 (RMS error: {rms * 1000:.1f} mm)")
     plt.xlabel("Time [s]")
     plt.ylabel("z [m]")
     plt.grid()

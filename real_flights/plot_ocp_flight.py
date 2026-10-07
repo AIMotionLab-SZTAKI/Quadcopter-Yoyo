@@ -25,8 +25,9 @@ OCP_DIR = os.path.join(PROJECT_ROOT, "measurements", "real_flights", "ocp")
 
 
 def load_ocp_flight(flight_dir):
-    """Load times, measurements, h_ddot, EKF states [theta, theta_dot, h, h_dot]
-    and OCP setpoints [h, h_dot, h_ddot, status, servo]."""
+    """Load times, measurements, h_ddot, EKF states [theta, theta_dot, h, h_dot],
+    OCP setpoints [h, h_dot, h_ddot, status, servo] and controller states
+    [theta, theta_dot, h, h_dot]."""
     load = lambda name: np.loadtxt(os.path.join(flight_dir, name), delimiter=",")
     data = {
         "t": load("times.csv"),
@@ -38,6 +39,8 @@ def load_ocp_flight(flight_dir):
     # older flights saved setpoints.csv up to landing; truncating to n keeps them aligned
     if os.path.exists(os.path.join(flight_dir, "setpoints.csv")):
         data["setpoints"] = np.atleast_2d(load("setpoints.csv"))
+    if os.path.exists(os.path.join(flight_dir, "ctrl_states.csv")):
+        data["ctrl_states"] = np.atleast_2d(load("ctrl_states.csv"))
     n = min(len(data["t"]), len(data["h_meas"]), len(data["z_meas"]),
             len(data["h_ddot"]), len(data["states"]))
     data = {k: v[:n] for k, v in data.items()}
@@ -52,28 +55,37 @@ def find_collisions(t, h_meas, z_meas):
     return t[rising]
 
 
-def controller_z(t, setpoints, states, collisions):
+def reconstruct_controller_states(t, setpoints, states, collisions):
     """
-    Yoyo height the controller expects: theta is propagated open loop with the
-    commanded h_ddot, re-initialized from the EKF at every collision (where a new
-    OCP segment starts), and z = g(x) is evaluated with the commanded h.
+    Controller states [theta, theta_dot, h, h_dot] for flights recorded before
+    ctrl_states.csv was logged: theta is propagated open loop with the commanded
+    h_ddot, re-initialized from the EKF at every collision (where a new OCP
+    segment starts), and h, h_dot are the setpoints.
     """
-    h_sp, h_dot_sp, h_ddot_sp = setpoints[:, 0], setpoints[:, 1], setpoints[:, 2]
+    h_ddot_sp = setpoints[:, 2]
     reset = np.zeros(len(t), dtype=bool)
     reset[0] = True
     reset[np.searchsorted(t, collisions)] = True
 
-    z_ctrl = np.empty(len(t))
+    x_ctrl = np.empty((len(t), 4))
+    x_ctrl[:, 2:4] = setpoints[:, 0:2]
     x_theta = states[0, 0:2]
     for k in range(len(t)):
         if reset[k]:
-            x_theta = states[k, 0:2]
-        x = [x_theta[0], x_theta[1], h_sp[k], h_dot_sp[k]]
-        z_ctrl[k] = float(g(x, params["L"], params["r0"], params["alpha"])[0])
+            # states[k] is logged before the EKF step that applies the impact
+            # reset, so the post-impact state (as fed to the OCP) is states[k+1]
+            x_theta = states[min(k + 1, len(t) - 1), 0:2]
+        x_ctrl[k, 0:2] = x_theta
         if k + 1 < len(t):
             x_theta = np.asarray(rk4_step_theta(x_theta, params["r0"], params["alpha"], params["m"],
                                                 params["J"], h_ddot_sp[k], t[k + 1] - t[k])).flatten()
-    return z_ctrl
+    return x_ctrl
+
+
+def controller_z(ctrl_states):
+    """Yoyo height the controller expects: z = g(x) on the controller states."""
+    return np.array([float(g(x, params["L"], params["r0"], params["alpha"])[0])
+                     for x in ctrl_states])
 
 
 def mark_collisions(axs, collisions):
@@ -86,6 +98,12 @@ def plot_flight(name, data, save_dir=None):
     t = data["t"]
     theta, theta_dot, h, h_dot = data["states"].T
     collisions = find_collisions(t, data["h_meas"], data["z_meas"])
+
+    ctrl_states = data.get("ctrl_states")
+    ctrl_label = "ctrl"
+    if ctrl_states is None and "setpoints" in data:
+        ctrl_states = reconstruct_controller_states(t, data["setpoints"], data["states"], collisions)
+        ctrl_label = "ctrl (reconstructed)"
 
     # Figure 1: measurements and control input
     fig1, axs1 = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
@@ -106,35 +124,31 @@ def plot_flight(name, data, save_dir=None):
     fig1.suptitle(f"OCP flight {name}: measurements ({len(collisions)} collisions)")
     fig1.tight_layout()
 
-    # Figure 2: EKF states
+    # Figure 2: EKF states vs controller states
+    state_labels = ["theta [rad]", "theta_dot [rad/s]", "h [m]", "h_dot [m/s]"]
     fig2, axs2 = plt.subplots(4, 1, figsize=(10, 9), sharex=True)
-    axs2[0].plot(t, theta)
-    axs2[0].set_ylabel("theta [rad]")
-    axs2[1].plot(t, theta_dot)
-    axs2[1].set_ylabel("theta_dot [rad/s]")
-    axs2[2].plot(t, h, label="h (EKF)")
+    for i, ax in enumerate(axs2):
+        ax.plot(t, data["states"][:, i], label="EKF")
+        if ctrl_states is not None:
+            ax.plot(t, ctrl_states[:, i], linestyle="-.", label=ctrl_label)
+        ax.set_ylabel(state_labels[i])
     axs2[2].plot(t, data["h_meas"], alpha=0.6, linestyle="--", label="h_meas")
-    axs2[2].set_ylabel("h [m]")
-    axs2[2].legend()
-    axs2[3].plot(t, h_dot)
-    axs2[3].set_ylabel("h_dot [m/s]")
     axs2[3].set_xlabel("time [s]")
     for ax in axs2:
         ax.grid(True)
+        ax.legend()
     mark_collisions(axs2, collisions)
-    fig2.suptitle(f"OCP flight {name}: EKF states")
+    fig2.suptitle(f"OCP flight {name}: EKF vs controller states")
     fig2.tight_layout()
 
     # Figure 3: measured vs predicted yoyo height (observation model)
     z_pred = h - params["L"] + params["r0"] * theta + 0.5 * params["alpha"] * theta**2
-    z_ctrl = None
-    if "setpoints" in data:
-        z_ctrl = controller_z(t, data["setpoints"], data["states"], collisions)
+    z_ctrl = controller_z(ctrl_states) if ctrl_states is not None else None
     fig3, axs3 = plt.subplots(2, 1, figsize=(10, 6), sharex=True)
     axs3[0].plot(t, data["z_meas"], label="z_meas")
     axs3[0].plot(t, z_pred, linestyle="--", label="z_pred (EKF)")
     if z_ctrl is not None:
-        axs3[0].plot(t, z_ctrl, linestyle="-.", label="z_ctrl (setpoints)")
+        axs3[0].plot(t, z_ctrl, linestyle="-.", label=f"z_ctrl ({ctrl_label})")
     axs3[0].set_ylabel("z [m]")
     axs3[0].legend()
     axs3[1].plot(t, data["z_meas"] - z_pred, label="z_meas - z_pred")
@@ -150,6 +164,19 @@ def plot_flight(name, data, save_dir=None):
     fig3.tight_layout()
 
     figs = [(fig1, "measurements"), (fig2, "states"), (fig3, "z_pred")]
+
+    # Figure 2b: difference between EKF and controller states
+    if ctrl_states is not None:
+        fig5, axs5 = plt.subplots(4, 1, figsize=(10, 9), sharex=True)
+        for i, ax in enumerate(axs5):
+            ax.plot(t, data["states"][:, i] - ctrl_states[:, i])
+            ax.set_ylabel(f"Δ{state_labels[i]}")
+            ax.grid(True)
+        axs5[3].set_xlabel("time [s]")
+        mark_collisions(axs5, collisions)
+        fig5.suptitle(f"OCP flight {name}: EKF - controller states ({ctrl_label})")
+        fig5.tight_layout()
+        figs.append((fig5, "states_diff"))
 
     # Figure 4: commanded drone height (setpoints) vs measured
     if "setpoints" in data:

@@ -404,19 +404,3 @@ class Controller_Acados(Controller):
                 
                 )
         
-    def trajectories(self, cycle_times, super_cyles, x0,
-        beta_avg=None, beta_min=None, beta_max=None):
-        self.control_loop_reset()
-        B, E, Js, alphas = [], [], [], []
-
-        for i in range(super_cyles):
-            self.control_loop(cycle_times, x0, True, beta_avg, beta_min, beta_max,False)
-
-            B.append(self.B)
-            E.append(self.E)
-            Js.append(self.J_sim)
-            alphas.append(self.alpha_sim)
-
-            self.control_loop_reset()
-        plot_trajectory_experiments(B, E, Js, alphas)
-        return B, E, Js, alphas

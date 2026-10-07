@@ -15,11 +15,24 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min,h_max,h_min
+from utils.parameters import N ,params,dt_min,h_max,h_min,grav
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
+
+
+def rk4_step_theta_np(x, u, dt):
+    # NumPy version of dynamics.rk4_step_theta (no CasADi overhead in the real-time loop)
+    def f(x):
+        r = params["r0"] + params["alpha"] * x[0]
+        I = params["J"] + params["m"] * r**2
+        return np.array([x[1], -params["m"] * r * (grav + u) / I])
+    k1 = f(x)
+    k2 = f(x + dt/2 * k1)
+    k3 = f(x + dt/2 * k2)
+    k4 = f(x + dt * k3)
+    return x + dt/6 * (k1 + 2*k2 + 2*k3 + k4)
 
 
 def solver_worker_loop(request_q, output_q):
@@ -47,11 +60,15 @@ def solver_worker_loop(request_q, output_q):
             pos, vel, acc = controller.solve()
             print(f"[{ts()}] Done EVENT-BASED WORKER")
             # Send successful result back to main process
+            # u_old_param / dt_old_param are what the NEXT solve assumes the
+            # drone flies until that solve is ready, so send them along
             output_q.put({
                 "id": request_id,
                 "pos": pos,
                 "vel": vel,
                 "acc": acc,
+                "u_hold": np.array(controller.u_old_param, dtype=float),
+                "dt_hold": float(controller.dt_old_param),
                 "emergency": False,
                 "timestamp": time.time()
             })
@@ -71,6 +88,10 @@ class OCPYoyoTrajectory:
     Manages event-based MPC trajectory segments.
     Segments are solved asynchronously in one persistent worker process,
     which is started in the constructor (before the flight).
+
+    While a new segment is being solved, the drone flies exactly what the
+    OCP assumes for that time: the previous control u_old_param[i] on a
+    dt_old_param grid, integrated from the new initial state x0.
     """
 
     def __init__(self, num_periods):
@@ -93,6 +114,12 @@ class OCPYoyoTrajectory:
         self.request_id = 0                     # id of the latest solve request
         self.pending = False                    # waiting for a worker result?
 
+        # Control the next OCP assumes before its solution is ready
+        # (copy of the worker's u_old_param / dt_old_param)
+        self.u_hold = None
+        self.dt_hold = None
+        self.T_hold_ocp = 0.0                   # length of the OCP's old phase
+
         self.worker = Process(
             target=solver_worker_loop,
             args=(self.request_q, self.output_q),
@@ -108,14 +135,17 @@ class OCPYoyoTrajectory:
 
     def start_segment_solve(self, x0):
         """
-        Send a new OCP segment to the persistent worker (non-blocking).
+        Send a new OCP segment to the persistent worker (non-blocking)
+        and switch to the hold reference until its solution arrives.
         """
         self.x0 = x0
 
-        if self.actual_periods == 0:
-            self.pos_ref = lambda t: x0[2]
-            self.vel_ref = lambda t: 0.0
-            self.acc_ref = lambda t: 0.0
+        if self.u_hold is None:
+            # First segment: the OCP has no old phase (dt_old_param = 1000),
+            # it is solved during hover_release, so just hold x0
+            self._set_constant_hold(x0)
+        else:
+            self._set_previous_control_hold(x0)
 
         print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
         self.request_id += 1
@@ -124,7 +154,53 @@ class OCPYoyoTrajectory:
         self.actual_periods += 1
 
 
-    def _poll_worker_result(self):
+    def _set_constant_hold(self, x0):
+        h0 = float(x0[2])
+        self.pos_ref = lambda t: h0
+        self.vel_ref = lambda t: 0.0
+        self.acc_ref = lambda t: 0.0
+        self.T = self.max_computing_time
+        self.T_hold_ocp = 0.0
+
+
+    def _set_previous_control_hold(self, x0):
+        # Same as the switching dynamics in Controller_Acados.create_model:
+        # node i lasts dt_hold and uses u_hold[i], starting from x0
+        u = self.u_hold
+        dt = self.dt_hold
+        n = len(u)
+
+        h = np.empty(n + 1)
+        v = np.empty(n + 1)
+        h[0], v[0] = float(x0[2]), float(x0[3])
+        for i in range(n):
+            h[i+1] = h[i] + v[i] * dt + 0.5 * u[i] * dt**2
+            v[i+1] = v[i] + u[i] * dt
+
+        def node(t):
+            i = min(max(int(t // dt), 0), n - 1)
+            return i, min(t - i * dt, dt)
+
+        def pos(t):
+            i, tau = node(t)
+            return h[i] + v[i] * tau + 0.5 * u[i] * tau**2
+
+        def vel(t):
+            i, tau = node(t)
+            return v[i] + u[i] * tau
+
+        def acc(t):
+            return u[node(t)[0]]
+
+        self.pos_ref, self.vel_ref, self.acc_ref = pos, vel, acc
+        self.T = n * dt
+
+        n_old = sum(1 for i in range(n)
+                    if (i + 0.05) * dt < self.max_computing_time)
+        self.T_hold_ocp = n_old * dt
+
+
+    def _poll_worker_result(self, t):
 
         if not self.pending:
             return
@@ -143,6 +219,14 @@ class OCPYoyoTrajectory:
         if self.acados_error_flag:
             print(f"[{ts()}] ACADOS ERROR: {msg['error']}")
             return
+
+        if t > self.T_hold_ocp > 0:
+            print(f"[{ts()}] WARNING: solution arrived at t={t:.3f}s, "
+                  f"after the OCP's old phase ({self.T_hold_ocp:.3f}s)")
+
+        # Hold profile for the next segment
+        self.u_hold = msg["u_hold"]
+        self.dt_hold = msg["dt_hold"]
 
         spline_result = self._update_splines(
             msg["pos"],
@@ -182,16 +266,19 @@ class OCPYoyoTrajectory:
 
     def evaluate(self, t):
         """
-        Evaluate the current spline at time t.
-        If enough time passed, check for new worker results.
+        Evaluate the current reference at segment time t.
+        The new spline also starts at x0 and its first part is the same
+        hold phase, so it can be switched in as soon as it arrives.
         """
 
-        if t >= self.max_computing_time:
-            self._poll_worker_result()
+        self._poll_worker_result(t)
 
-        pos = float(self.pos_ref(t))
-        vel = float(self.vel_ref(t))
-        acc = float(self.acc_ref(t))
+        # Hold the end of the spline instead of extrapolating the cubic
+        t_ref = min(t, self.T)
+
+        pos = float(self.pos_ref(t_ref))
+        vel = float(self.vel_ref(t_ref))
+        acc = float(self.acc_ref(t_ref))
 
         status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status ,0]
@@ -524,7 +611,13 @@ class Orchestrator:
         self.ocp_h_ddot_points=[]
         self.ocp_setpoints=[]
         self.ocp_filter_outputs=[]
+        self.ocp_ctrl_states=[]
         self.ocp_timestamps=[]
+        # Controller's own state estimate (open-loop prediction from x0)
+        self.x_ctrl=None
+        self.ctrl_request_id=None
+        self.t_ctrl_prev=None
+        self.h_ddot_ctrl_prev=0.0
         self.z_prev=None
         self.h_prev=None
         self.filter=None
@@ -617,7 +710,7 @@ class Orchestrator:
               
                 self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
                 
-                self.hover.T = 0.5005
+                self.hover.T = 0.51
                 self.sp[-1] = 1
                 
                 if not self.debug_flag:
@@ -692,11 +785,11 @@ class Orchestrator:
             if h_meas-z_meas>params["L"]+0.1:
                 print("The yoyo detach from the drone")
                 self.emergency_flag=True
-            if h_meas-z_meas< 0.18:
+            if h_meas-z_meas< 0.2:
                 self.release_timer+=1
             elif h_meas-z_meas> 0.2:
                 self.release_timer=0
-            if self.release_timer>10:
+            if self.release_timer>15:
                 print("Release error, the yoyo did not released.")
                 self.release_error_flag=True
             self.ocp_h_meas_points.append(h_meas)
@@ -704,7 +797,25 @@ class Orchestrator:
             self.ocp_h_ddot_points.append(self.sp[2])
             self.ocp_setpoints.append(list(self.sp))
             self.ocp_filter_outputs.append(self.x[0:4])
+            self.ocp_ctrl_states.append(self._update_controller_state(t))
             self.ocp_timestamps.append(t)
+    def _update_controller_state(self,t):
+        """
+        State the controller plans with: [theta, theta_dot] starts from the
+        x0 of the current OCP segment and is propagated open loop with the
+        commanded h_ddot, [h, h_dot] are the setpoints.
+        """
+        if self.x_ctrl is None or self.ocp_yoyo.request_id != self.ctrl_request_id:
+            # New segment: reset to the x0 sent to the OCP (EKF state in debug mode)
+            x0 = self.ocp_yoyo.x0 if self.ocp_yoyo.x0 is not None else self.x
+            self.x_ctrl = np.array(x0[0:2], dtype=float)
+            self.ctrl_request_id = self.ocp_yoyo.request_id
+        else:
+            self.x_ctrl = rk4_step_theta_np(self.x_ctrl, self.h_ddot_ctrl_prev, t - self.t_ctrl_prev)
+        self.t_ctrl_prev = t
+        self.h_ddot_ctrl_prev = self.sp[2]
+        return [self.x_ctrl[0], self.x_ctrl[1], self.sp[0], self.sp[1]]
+
     def _set_state(self,t,status,paradigm):
         self.local_time_begin = t
         self.status = status
@@ -950,12 +1061,14 @@ class Orchestrator:
         ocp_h_meas_points = np.array(self.ocp_h_meas_points)
         ocp_z_meas_points = np.array(self.ocp_z_meas_points)
         ocp_states = np.array(self.ocp_filter_outputs)
+        ocp_ctrl_states = np.array(self.ocp_ctrl_states)
         ocp_h_ddot = np.array(self.ocp_h_ddot_points)
         np.savetxt(os.path.join(save_dir, "z_meas.csv"), ocp_z_meas_points, delimiter=",")
         np.savetxt(os.path.join(save_dir, "h_meas.csv"), ocp_h_meas_points, delimiter=",")
         np.savetxt(os.path.join(save_dir, "times.csv"), self.ocp_timestamps, delimiter=",")
         np.savetxt(os.path.join(save_dir, "h_ddot.csv"), ocp_h_ddot, delimiter=",")
         np.savetxt(os.path.join(save_dir, "states.csv"), ocp_states, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "ctrl_states.csv"), ocp_ctrl_states, delimiter=",")
     def save_setpoints(self):
         save_dir = "measurements/real_flights/ocp/"
         os.makedirs(save_dir, exist_ok=True)
