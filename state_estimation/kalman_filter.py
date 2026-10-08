@@ -227,13 +227,22 @@ class EKF:
         
        
         return self.x.copy()
-    def plot_ekf_results_identification(self, z_meas, h_meas,h_ddot):
+    def plot_ekf_results_identification(self, z_meas, h_meas, h_ddot):
         """
         Visualize EKF predictions vs measurements.
         z: measured spiral position
         h_meas: measured drone height (same length as z)
+        Red dotted vertical lines mark the time steps where the EKF
+        detected an impact and applied the reset.
         """
-
+        plt.rcParams.update({
+            "font.size": 16,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "xtick.labelsize": 16,
+            "ytick.labelsize": 16,
+            "legend.fontsize": 16,
+        })
         # Cut region
         start = find_drop_region(z_meas)
         end = get_final_index(z_meas)
@@ -241,13 +250,19 @@ class EKF:
         z_meas = z_meas[start:end]
         h_meas = h_meas[start:end]
         h_ddot = h_ddot[start:end]
+
         # Initial state
         theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
-        theta_dot0 =  0
+        theta_dot0 = 0
         h0 = h_meas[0]
         h_dot0 = 0.0
 
         self.x = np.array([theta0, theta_dot0, h0, h_dot0])
+
+        # Reset impact-detection bookkeeping so repeated calls start clean
+        self.timer = 0
+        self.start_flag = True
+        self.collision_event = False
 
         # Storage
         z_pred_list = []
@@ -255,17 +270,21 @@ class EKF:
         z_dot_pred_list = []
         z_meas_list = []
         h_meas_list = []
+        collision_indices = []
 
         # EKF loop
         for k in range(len(z_meas)):
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
-            
 
+            # Record when the estimator triggered an impact reset
+            if self.collision_event:
+                collision_indices.append(k)
+            
             # Predicted measurement (2D)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             z_pred = pred_vec[0]
             h_pred = pred_vec[1]
-            
+
             # Predicted z_dot
             z_dot_pred = x_est[1] * radius(x_est[0], self.r0, self.alpha)
 
@@ -288,18 +307,22 @@ class EKF:
 
         # Time axis
         t = np.arange(len(z_meas_list)) * self.dt
-
+        t_collisions = t[collision_indices]
+                # RMS error of the yoyo height estimate
+        z_err = z_meas_list - z_pred_list
+        rms_z = np.sqrt(np.mean(z_err**2))
+        print(f"RMS yoyo height error: {rms_z * 1000:.2f} mm")
         # Plot
-        fig, ax = plt.subplots(2, 1, figsize=(12, 8))
+        fig, ax = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
 
         # --- Position plot ---
         ax[0].plot(t, z_meas_list, label="Measured z", color="blue")
         ax[0].plot(t, z_pred_list, label="EKF z_pred", color="red")
         ax[0].plot(t, h_meas_list, label="Measured h", color="green")
         ax[0].plot(t, h_pred_list, label="EKF h_pred", color="orange")
+        ax[0].set_title("EKF – Yoyo Height Tracking")
         ax[0].set_ylabel("Position [m]")
         ax[0].grid(True)
-        ax[0].legend()
 
         # --- Velocity plot ---
         ax[1].plot(t, z_dot_meas, label="Measured z_dot", color="purple")
@@ -307,7 +330,15 @@ class EKF:
         ax[1].set_ylabel("Velocity [m/s]")
         ax[1].set_xlabel("Time [s]")
         ax[1].grid(True)
-        ax[1].legend()
+
+        # --- Detected impacts (red dotted vertical lines) ---
+        for a in ax:
+            for j, tc in enumerate(t_collisions):
+                a.axvline(tc, color="red", linestyle=":", linewidth=1.5,
+                          label="Detected impact" if j == 0 else None)
+
+        ax[0].legend(loc="upper right")
+        ax[1].legend(loc="upper right")
 
         plt.tight_layout()
         plt.show()
@@ -323,7 +354,7 @@ class EKF:
         h         : drone height [m]
         h_dot     : drone vertical velocity [m/s]
         """
-
+        
         # Cut region
         start = find_drop_region(z_meas)
         end = get_final_index(z_meas)
@@ -377,8 +408,7 @@ class EKF:
         theta_list = np.array(theta_list)
         theta_dot_list = np.array(theta_dot_list)
         h_list = np.array(h_list)
-        h_dot_list = np.array(h_dot_list)
-
+       
         # Time axis
         t = np.arange(len(theta_list)) * self.dt
 
@@ -425,7 +455,16 @@ class EKF:
         ax[3].set_xlabel("Time [s]")
         ax[3].grid(True)
         ax[3].legend()
+        plt.rcParams.update({
+            "font.size": 16,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "xtick.labelsize": 16,
+            "ytick.labelsize": 16,
+            "legend.fontsize": 16,
+        })
 
+        TEXTWIDTH_IN = 6.3  # set this to your \textwidth in inches (pt / 72.27)
         plt.tight_layout()
         plt.show()
     def plot_ekf_results_flight(self, z_meas, h_meas, h_ddot):
@@ -433,8 +472,18 @@ class EKF:
         Visualize EKF flight results.
         Figure 1: Measured vs EKF-predicted height (h)
         Figure 2: Applied acceleration (h_ddot) as a separate plot
+        The simulation stops at the first time step where the EKF
+        prediction becomes NaN.
         """
-        
+        plt.rcParams.update({
+            "font.size": 16,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "xtick.labelsize": 16,
+            "ytick.labelsize": 16,
+            "legend.fontsize": 16,
+        })
+
         # Initial state
         theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
         theta_dot0 = 0.0
@@ -443,63 +492,67 @@ class EKF:
 
         self.x = np.array([theta0, theta_dot0, h0, h_dot0])
 
-       
-        
-        # --- 2) Storage arrays ---
-      
+        # Reset impact-detection bookkeeping so repeated calls start clean
+        self.timer = 0
+        self.start_flag = True
+        self.collision_event = False
+
+        # --- Storage arrays ---
         h_pred_list = []
-      
-        z_meas_list = []
         h_meas_list = []
 
-        # --- 3) EKF loop over the flight data ---
+        # --- EKF loop over the flight data, stop at the first NaN ---
         for k in range(len(h_meas)):
-            
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
-           
+
             # EKF-predicted measurement (z, h)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             h_pred = pred_vec[1]
-            
+
+            if np.isnan(h_pred):
+                print(f"EKF prediction became NaN at step {k} "
+                      f"(t = {k * self.dt:.3f} s), stopping.")
+                break
+
             # Store results
             h_pred_list.append(h_pred)
-            z_meas_list.append(z_meas[k])
             h_meas_list.append(h_meas[k])
 
-        # --- 4) Convert lists to numpy arrays ---
+        # --- Convert lists to numpy arrays ---
         h_pred_list = np.array(h_pred_list)
         h_meas_list = np.array(h_meas_list)
+        n = len(h_pred_list)            # number of valid steps
+        h_ddot_valid = np.asarray(h_ddot)[:n]
+
+        # RMS error of the drone height estimate
+        h_err = h_meas_list - h_pred_list
+        rms_h = np.sqrt(np.mean(h_err**2))
+        print(f"RMS drone height error: {rms_h * 1000:.2f} mm")
 
         # Time axis
-        t = np.arange(len(z_meas_list)) * self.dt
+        t = np.arange(n) * self.dt
 
         # ============================================================
         # FIGURE 1 — Height tracking (Measured vs EKF)
         # ============================================================
-        fig, ax = plt.subplots(2, 1, figsize=(12, 8))
+        fig, ax = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
 
         ax[0].plot(t, h_meas_list, label="Measured h", color="green")
         ax[0].plot(t, h_pred_list, label="EKF h_pred", color="orange")
-
-        ax[0].set_xlabel("Time [s]")
         ax[0].set_ylabel("Height [m]")
-        ax[0].set_title("EKF Flight – Height Tracking")
+        ax[0].set_title(f"EKF – Drone Height Tracking")
         ax[0].grid(True)
-        ax[0].legend()
-
+        ax[0].legend(loc="upper right")
 
         # ============================================================
-        # FIGURE 2 — acceleration (h_ddot)
+        # FIGURE 2 — Acceleration (h_ddot)
         # ============================================================
-
-
-        ax[1].plot(t, h_ddot, label="Applied acceleration (h_ddot)", color="red")
-
+        ax[1].plot(t, h_ddot_valid, label="Applied acceleration (h_ddot)", color="red")
         ax[1].set_xlabel("Time [s]")
         ax[1].set_ylabel("Acceleration [m/s²]")
-        ax[1].set_title("Applied acceleration Signal")
+        ax[1].set_title("Applied acceleration signal")
         ax[1].grid(True)
-        ax[1].legend()
+        ax[1].legend(loc="upper right")
 
         plt.tight_layout()
         plt.show()

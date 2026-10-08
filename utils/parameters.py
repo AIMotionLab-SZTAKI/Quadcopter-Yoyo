@@ -37,7 +37,7 @@ x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial s
 # === Target (reference) state ===
 theta_ref = 0
 theta_dot_ref = -110
-h_ref = 1.2
+h_ref = 1.
 h_dot_ref = 0.0
 h_tolarance = 0.45
 

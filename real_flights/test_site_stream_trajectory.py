@@ -11,6 +11,12 @@ from crazyradio import Crazyradio
 from multiprocessing import shared_memory,Lock
 # Custom trajectory generator and orchestrator for drone/yoyo motion
 from trajectories import Orchestrator
+# Opt-in: `python test_site_stream_trajectory.py --augmented` flies the
+# augmented controller + EKF (trajectories_augmented.py), without the flag
+# the original Orchestrator above is used unchanged
+if "--augmented" in sys.argv:
+    from trajectories_augmented import OrchestratorAugmented as Orchestrator
+    print("Using the AUGMENTED controller (drone response + bias EKF)")
 import matplotlib.pyplot as plt
 sys.path.insert(0, "/home/tomi/optitrack/libmotioncapture")
 
@@ -91,7 +97,7 @@ if __name__ == "__main__":
         takeoff_duration = 10.0,
         hover_duration = 2,
         landing_duration = 10.0,
-        hover_height = 1.3,     # desired hover altitude [m]
+        hover_height = 1.,     # desired hover altitude [m]
         num_periods = 10,        # number of yoyo oscillations
         streaming_dt=streaming_dt,
         debug_flag = False  
