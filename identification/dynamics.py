@@ -24,7 +24,7 @@ def impact(h_measurement, z_measurement,L):
     
     Collision happens if the distance from z to the top h exceeds L.
     """
-    return h_measurement -z_measurement > L - 0.015
+    return h_measurement -z_measurement > L + 0.005
 
 
 def compute_theta(z, L, h, r0, alpha):

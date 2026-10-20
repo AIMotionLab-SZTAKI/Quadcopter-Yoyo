@@ -23,6 +23,16 @@ from identification.dynamics import impact, g, rk4_step_theta
 
 OCP_DIR = os.path.join(PROJECT_ROOT, "measurements", "real_flights", "ocp")
 
+plt.rcParams.update({
+    "font.size": 14,
+    "axes.labelsize": 16,
+    "axes.titlesize": 16,
+    "figure.titlesize": 18,
+    "legend.fontsize": 13,
+    "xtick.labelsize": 13,
+    "ytick.labelsize": 13,
+})
+
 
 def load_ocp_flight(flight_dir):
     """Load times, measurements, h_ddot, EKF states [theta, theta_dot, h, h_dot],
@@ -121,7 +131,7 @@ def plot_flight(name, data, save_dir=None):
     for ax in axs1:
         ax.grid(True)
     mark_collisions(axs1, collisions)
-    fig1.suptitle(f"OCP flight {name}: measurements ({len(collisions)} collisions)")
+    fig1.suptitle(f"Measurements ({len(collisions)} collisions)")
     fig1.tight_layout()
 
     # Figure 2: EKF states vs controller states
@@ -138,7 +148,7 @@ def plot_flight(name, data, save_dir=None):
         ax.grid(True)
         ax.legend()
     mark_collisions(axs2, collisions)
-    fig2.suptitle(f"OCP flight {name}: EKF vs controller states")
+    fig2.suptitle("EKF vs controller states")
     fig2.tight_layout()
 
     # Figure 3: measured vs predicted yoyo height (observation model)
@@ -160,7 +170,7 @@ def plot_flight(name, data, save_dir=None):
     for ax in axs3:
         ax.grid(True)
     mark_collisions(axs3, collisions)
-    fig3.suptitle(f"OCP flight {name}: z_meas vs z_pred vs z_ctrl")
+    fig3.suptitle("z_meas vs z_pred vs z_ctrl")
     fig3.tight_layout()
 
     figs = [(fig1, "measurements"), (fig2, "states"), (fig3, "z_pred")]
@@ -174,7 +184,7 @@ def plot_flight(name, data, save_dir=None):
             ax.grid(True)
         axs5[3].set_xlabel("time [s]")
         mark_collisions(axs5, collisions)
-        fig5.suptitle(f"OCP flight {name}: EKF - controller states ({ctrl_label})")
+        fig5.suptitle(f"EKF - controller states ({ctrl_label})")
         fig5.tight_layout()
         figs.append((fig5, "states_diff"))
 
@@ -196,7 +206,7 @@ def plot_flight(name, data, save_dir=None):
         for ax in axs4:
             ax.grid(True)
         mark_collisions(axs4, collisions)
-        fig4.suptitle(f"OCP flight {name}: h_ctrl vs h_meas")
+        fig4.suptitle("h_ctrl vs h_meas")
         fig4.tight_layout()
         figs.append((fig4, "h_tracking"))
 

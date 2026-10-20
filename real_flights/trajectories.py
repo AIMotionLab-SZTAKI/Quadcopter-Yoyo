@@ -142,7 +142,7 @@ class OCPYoyoTrajectory:
 
         if self.u_hold is None:
             # First segment: the OCP has no old phase (dt_old_param = 1000),
-            # it is solved during hover_release, so just hold x0
+            # so just hold x0 until its solution arrives
             self._set_constant_hold(x0)
         else:
             self._set_previous_control_hold(x0)
@@ -621,6 +621,14 @@ class Orchestrator:
         self.z_prev=None
         self.h_prev=None
         self.filter=None
+        # Release detection (hover_release): EKF starts when the string is
+        # release_dz longer than at rest, the first OCP after
+        # release_settle_ticks EKF steps
+        self.release_dz = 0.01
+        self.release_settle_ticks = 3
+        self.release_rest_offset = None
+        self.release_detected = False
+        self.release_ekf_steps = 0
     def _check_emergency_by_state(self,h_meas,z_meas):
 
 
@@ -705,32 +713,58 @@ class Orchestrator:
                 self.release_error_flag=True
 
             if (self.sp[3] < 1 and self.sp[3] > 0) and self.start_flag:
-                
+                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                self.filter = EKF(
+                    params["r0"], params["alpha"], params["m"], params["J"],
+                    params["L"], self.dt, params["beta"], self.x[0:4]
+                )
                 self._set_state(t,"hover_release",self.hover)
               
                 self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
                 
                 self.hover.T = 0.51
                 self.sp[-1] = 1
-                
-                if not self.debug_flag:
-                    self.ocp_yoyo.start_segment_solve(self.x)
-                    self.actual_periods = self.ocp_yoyo.actual_periods
+                # The yoyo hangs at rest now; the EKF starts stepping only when
+                # the release is seen in the measurements (servo delay), the
+                # first OCP is solved from the EKF state after that
+                self.release_rest_offset = h_meas - z_meas
+                self.release_detected = False
+                self.release_ekf_steps = 0
 
         elif self.status == "hover_release":
             self.sp[-1] = 0
-            
-            if self.sp[3] < 1 and self.sp[3] > 0:
-                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-                self.filter = EKF(
-                    params["r0"], params["alpha"], params["m"], params["J"],
-                    params["L"], self.dt, params["beta"], self.x[0:4]
-                )
-                
-               
+
+            # Release detection: the string is longer than at rest
+            dz = (h_meas - z_meas) - self.release_rest_offset
+            if not self.release_detected and dz > self.release_dz:
+                self.release_detected = True
+                # Free fall from rest over dz: z_ddot = -g*m*r^2/(J+m*r^2)
+                theta = compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"])
+                r = params["r0"] + params["alpha"] * theta
+                a = grav * params["m"] * r**2 / (params["J"] + params["m"] * r**2)
+                theta_dot = -np.sqrt(2 * a * dz) / r
+                self.filter.x = np.array([theta, theta_dot, h_meas, 0.0])
+                self.x = np.array([theta, theta_dot, h_meas, 0.0, dt_min])
+                print(f"Release detected (dz={dz*1000:.1f} mm), EKF started with theta_dot={theta_dot:.1f}")
+
+            ekf_settled = self.release_detected and self.release_ekf_steps >= self.release_settle_ticks
+            timeout = self.sp[3] < 1 and self.sp[3] > 0
+            if ekf_settled or timeout:
+                if not self.release_detected:
+                    # Fallback (no release seen): start as before, from the
+                    # measurement; a stuck yoyo is caught by release_timer
+                    print("Release not detected before the timeout, starting from the measurement")
+                    self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                    self.filter.x = self.x[0:4].copy()
+                    self.release_detected = True
+
                 if not self.debug_flag:
                     self._set_state(t,"ocp_yoyo",self.ocp_yoyo)
-           
+                    # First segment starts from the EKF state, t = 0 of its
+                    # plan is now, as for every later segment
+                    self.ocp_yoyo.start_segment_solve(self.x)
+                    self.actual_periods = self.ocp_yoyo.actual_periods
+
                 else:
                     self._set_state(t,"debug",self.hover)
              
@@ -855,8 +889,11 @@ class Orchestrator:
         self.setpoints.append(self.sp)
        
         self._update_orchestrator_state_machine(t, z_meas, h_meas)
-        if self.status =="debug" or self.status =="ocp_yoyo":  
+        if self.status =="debug" or self.status =="ocp_yoyo":
             self._update_state_by_EKF(t,z_meas, h_meas)
+        elif self.status == "hover_release" and self.release_detected:
+            self._update_state_by_EKF(t,z_meas, h_meas)
+            self.release_ekf_steps += 1
         
         return self.sp
 

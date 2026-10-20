@@ -98,7 +98,6 @@ class EKF:
         """
         theta_dot = -self.x[1] * self.beta
         self.x[1] = theta_dot
-        
         self.P[0][0] *= 1.1
         self.P[1][1] *= 1.1
         

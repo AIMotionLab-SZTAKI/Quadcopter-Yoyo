@@ -4,8 +4,13 @@ import math
 import os
 import csv
 # === Physical parameters ===
-L = 0.47275           # Length of the pendulum or rope (meters) !!!!! Last shot is to reduce the length !!!!!
-m = 0.111           # Mass (kg)
+L = 0.47275           # Length of the pendulum or rope (meters) 0.47275!!!!! Last shot is to reduce the length !!!!!
+m = 0.112           # Mass (kg) of the yoyo (without the drone)
+M_drone = 0.527       # Mass of the drone (kg)
+m_accumalator =0.165
+m_sum= 0.804
+
+
 r0 = 0.01          # Initial radius or reference length (meters)
 J =  6.316675860284907e-05  # Moment of inertia (kg*m^2)
 alpha = 9.99999901770664e-07  # Coefficent of the radius function
@@ -18,11 +23,12 @@ N = 100              # Prediction horizon length (number of shooting nodes)
 
 U_min = -g           # Minimum control input
 U_max = 5.5          # Maximum control input
-
-h_min = 0.5         # Minimum height
+#2  theta dot ref: 130
+#3  theta dot ref: 125
+h_min = 0.67         # Minimum height
 h_max = 1.6         # Maximum height
 # 0.1632 is the offset between the yoyo height and the drone height at the initial position 
-theta_max=(-r0+np.sqrt(r0**2-2*((0.1632-L)*alpha)))/alpha
+theta_max=(-r0+np.sqrt(r0**2-2*((0.17-L)*alpha)))/alpha
 theta_min=-100
 # === Initial values ===
 x0_val = np.array([theta_max,  0 , 1 ,0 ,1.00000000e-03])   # Initial state [theta, theta_dot, h, h_dot, dt]
@@ -36,15 +42,12 @@ x0_init = np.ones([N, 5]).flatten()  # Initial guess for the solver (For the Ipo
 x0_init = np.concatenate([x0_init, x0_val.flatten()])  # Append actual initial state
 # === Target (reference) state ===
 theta_ref = 0
-theta_dot_ref = -110
+theta_dot_ref = -125
 h_ref = 1.
 h_dot_ref = 0.0
-h_tolarance = 0.45
+h_tolarance = 0.15
 
 max_computing_time = 0.1     # Max time per ACADOS solve (seconds)
-# Delay between the commanded and the realized drone acceleration (identified
-# from flight ocp/#1: h_ddot lags ~0.08 s). The OCP reference is streamed this
-# much ahead so the drone's h_dot/h_ddot happen when the OCP planned them.
 x_target = np.array([theta_ref, theta_dot_ref, h_ref, h_dot_ref])
 # === Parameter dictionary for the Controller class ===
 params = {
