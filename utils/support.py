@@ -207,7 +207,7 @@ def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casa
     color_theta = "tab:blue"
     color_theta_dot = "tab:orange"
 
-    fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
+    fig, axs = plt.subplots(3, 1, figsize=(12, 6), sharex=True, constrained_layout=True)
 
     # --- Angular dynamics ---
     ax1 = axs[0]
@@ -255,7 +255,8 @@ def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casa
     plt.savefig(filename, bbox_inches="tight")
     plt.show()
 
-def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
+def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat,
+                                    filename="robust_acados_comparison.pdf"):
     plt.rcParams.update({
             "font.size": 14,
             "axes.titlesize": 14,
@@ -288,7 +289,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     yoyo_model = yoyo_height(theta_model,h_model)
     yoyo_sim   =yoyo_height(theta_sim,h_sim)
 
-    fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
+    fig, axs = plt.subplots(3, 1, figsize=(12, 6), sharex=True, constrained_layout=True)
     
 
   
@@ -304,7 +305,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     ax1.plot(tgrid_model, theta_dot_model, '--', color=color_theta_dot,
             label="Controller angular velocity")
     ax1.plot(tgrid_sim, theta_dot_sim, '-', color=color_theta_dot,
-            label="Real angular velocity")
+            label="Simulated angular velocity")
     ax1.set_ylabel(r'$\dot{\theta}\,[\mathrm{rad/s}]$')
 
     # Right y-axis: angle
@@ -312,7 +313,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     ax2.plot(tgrid_model, theta_model, '--', color=color_theta,
             label="Controller angle")
     ax2.plot(tgrid_sim, theta_sim, '-', color=color_theta,
-            label="Real angle")
+            label="Simulated angle")
     ax2.set_ylabel(r'$\theta\,[\mathrm{rad}]$')
 
     ax1.set_title("Yoyo angular dynamics")
@@ -325,7 +326,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
 
     # --- Yoyo height dynamics ---
     axs[1].plot(tgrid_model, yoyo_model, '--', label="Controller yoyo height")
-    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Real yoyo height")
+    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Simulated yoyo height")
     axs[1].set_title("Yoyo height comparison")
     axs[1].set_ylabel(r'$z\,[\mathrm{m}]$')
     axs[1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
@@ -350,7 +351,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
         for t in t_ends_model:
             ax.axvline(t, color="red", linestyle="--", alpha=0.5)
             ax.grid(True, alpha=0.6)
-    plt.savefig("robust_acados_comparison.svg", format="svg")
+    plt.savefig(filename, bbox_inches="tight")
     plt.show()
 # Save optimized trajectories to CSV
 def save_data(w_opt):

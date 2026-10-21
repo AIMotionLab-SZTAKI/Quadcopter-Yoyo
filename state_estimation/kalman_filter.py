@@ -61,27 +61,27 @@ class EKF:
         # Larger values → EKF trusts measurements more.
         # Smaller values → EKF trusts its model more.
         self.P = np.diag([
-            5e+4,   
-            5e+5,   
-            1e-1,  
-            1e+1    
+            5e+1,
+            5e+2,
+            1e-4,
+            1e-2
         ])
 
         # Process noise covariance Q
         # This encodes how uncertain the dynamics model is.
         # Larger Q → EKF allows states to change more freely.
         self.Q = np.diag([
-            5e+1,   # theta process noise
-            5e+1,   # theta_dot process noise
-            1e-3,   # h process noise (very small)
-            1e-2    # h_dot process noise (very small)
+            5e-2,   # theta process noise
+            5e-2,   # theta_dot process noise
+            1e-6,   # h process noise (very small)
+            1e-5    # h_dot process noise (very small)
         ])
 
         # Measurement noise covariance R
         # Two measurements: z and h
         # The measurement of the h is more accurate
         # (rigidbody vs filtered pointcloud)
-        self.R = np.diag([1e-1, 1e-4])
+        self.R = np.diag([1e-4, 1e-7])
 
         # Identity matrix for covariance update
         self.I = np.eye(4)
