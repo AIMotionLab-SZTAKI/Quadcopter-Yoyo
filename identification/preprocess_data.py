@@ -1,42 +1,10 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import os
+from scipy.signal import find_peaks
 from utils.parameters import dt_optitrack as dt
-from utils.parameters import get_betas,betas_path
-
-def plot_beta_histogram(bins=50, merge=False):
-    _, betas, types = get_betas(betas_path)
-
-    if betas is None or len(betas) == 0:
-        print("No beta data available.")
-        return
-
-    betas = np.array(betas)
-   
 
 
-
-    if merge:
-        betas = np.round(betas, 2)
-
-    betas_data = betas[types == "data"]
-
-    plt.figure(figsize=(8, 5))
-
-    plt.hist(betas_data, bins=bins, alpha=0.6, label="betas for Scenario 2", edgecolor='black')
-
-    plt.title("Distribution of $\u03B2$ values")
-    plt.xlabel("$\u03B2$ value")
-    plt.ylabel("Frequency")
-
-    plt.legend(loc="upper right")
-    plt.grid(True, linestyle='--', alpha=0.6)
-
-    plt.tight_layout()
-    plt.show()
-# =========================
-# 🔹 BASIC SIGNAL UTILITIES
-# =========================
 
 def compute_derivative(signal):
     """
@@ -86,7 +54,7 @@ def betas_based_on_measurements(z):
 # 🔹 REGION DETECTION
 # =========================
 
-def find_constant_region(z, window=150, tol=1e-6, min_height=0.95):
+def find_constant_region(z, window=100, tol=0.002, min_height=0.75):
     """
     Find first plateau/flat region of the signal where amplitude variation is below tol.
     """
@@ -96,7 +64,7 @@ def find_constant_region(z, window=150, tol=1e-6, min_height=0.95):
     return 0
 
 
-def find_drop_region(z, window=5, tol=0.001):
+def find_drop_region(z, window=10, tol=0.005):
     """
     Detect the index where the signal starts dropping after a plateau.
     """
@@ -126,7 +94,7 @@ def get_collision_indices(z, window=9, skip=10):
     return indices
 
 
-def get_final_index(z, level_diff_tol=0.35):
+def get_final_index(z, level_diff_tol=0.05):
     """
     Return the last index in the signal where amplitude is significant,
     based on differences between collision segments.
@@ -165,10 +133,12 @@ def compute_minimum_z(z):
 
 def compute_L(z):
     """
-    Compute L parameter from measured z: max minus mean of last 200 samples after drop.
+    Compute L parameter from measured z: top height minus the lowest bounce.
+
+    Only the bouncing part (drop -> final index) is used: after the motion the
+    suspension point can drift, so the resting height is not the bottom.
     """
-    drop_idx = find_drop_region(z)
-    return np.max(z[drop_idx:]) - np.mean(z[-200:])
+    return compute_h(z) - compute_minimum_z(z)
 
 
 def compute_h(z):
@@ -195,15 +165,108 @@ def compute_theta_dot(z, L, h, r0, alpha):
 
 
 # =========================
+# 🔹 DROP EXTRACTION
+# =========================
+def split_into_arcs(z_flat, h, L, bottom_tol=0.25, prominence=0.05,
+                    min_distance=20, smooth_window=5):
+    """
+    Split the drop into arcs between bounces.
+
+    Bounces are the minima of the lightly smoothed signal with a prominence
+    of at least prominence*L, at least min_distance samples apart, and close
+    to the bottom (h - L). This is robust to the marker noise that breaks
+    the strict monotonicity test of get_collision_indices.
+    Returns a list of (start, end) sample indices, end inclusive.
+    """
+    n = len(z_flat)
+    z_pad = np.pad(np.asarray(z_flat, dtype=float), smooth_window // 2, mode="edge")
+    z_smooth = np.convolve(z_pad, np.ones(smooth_window) / smooth_window, mode="valid")
+
+    minima, _ = find_peaks(-z_smooth, prominence=prominence * L, distance=min_distance)
+    bounces = [
+        int(c) for c in minima
+        if 0 < c < n - 1 and z_flat[c] - (h - L) < bottom_tol * L
+    ]
+    edges = sorted(set([0] + bounces + [n - 1]))
+    return list(zip(edges[:-1], edges[1:]))
+
+
+def find_release_index(z_flat, h, L, dt, fit_range=(0.01, 1)):
+    """
+    Estimate the sample where the yoyo is released (starts from rest).
+
+    A parabola is fitted to the early part of the first fall (samples that
+    dropped between fit_range[0]*L, at least 1 cm, and fit_range[1]*L).
+    Its vertex is the moment of zero velocity, i.e. the release.
+    """
+    first_bounce = split_into_arcs(z_flat, h, L)[0][1]
+    z_fall = np.asarray(z_flat[:first_bounce + 1], dtype=float)
+
+    drop = z_fall[0] - z_fall
+    selected = (drop > max(fit_range[0] * L, 0.01)) & (drop < fit_range[1] * L)
+    t = np.arange(len(z_fall)) * dt
+
+    p = np.polyfit(t[selected], z_fall[selected], 2)
+    t_release = -p[1] / (2 * p[0])
+
+    return int(np.clip(round(t_release / dt), 0, first_bounce - 1))
+
+
+def extract_drop(z, dt):
+    """
+    Extract the bouncing part of a measurement.
+
+    Returns a dict with:
+      z             - signal from the detected drop to the end of the bounces
+                      (the yoyo may still be held for the first samples),
+      h, L          - top height and string length,
+      release_index - sample in z where the yoyo is released from rest,
+      bounces       - sample indices in z of the bounces.
+    """
+    drop_index = find_drop_region(z)
+    final_index = get_final_index(z)
+    z_drop = np.asarray(z[drop_index:final_index-1], dtype=float)
+
+    L = compute_L(z)
+    h = compute_h(z)
+
+    release_index = find_release_index(z_drop, h, L, dt)
+    bounces = [start for start, _ in split_into_arcs(z_drop, h, L)[1:]]
+
+    return {
+        "z": z_drop,
+        "h": h,
+        "L": L,
+        "release_index": release_index,
+        "bounces": bounces
+    }
+
+
+# =========================
 # 🔹 DATA LOADING
 # =========================
+
+def fill_nan_gaps(z):
+    """
+    Linearly interpolate NaN gaps (marker dropouts) inside the signal.
+    Leading/trailing NaNs (marker not yet / no longer visible) are kept.
+    """
+    z = np.asarray(z, dtype=float).copy()
+    valid = np.where(~np.isnan(z))[0]
+    if len(valid) < 2:
+        return z
+
+    inner = np.arange(valid[0], valid[-1] + 1)
+    z[inner] = np.interp(inner, valid, z[valid])
+    return z
+
 
 def load_csv_identification(data_dir):
     """
     Load all CSV files in a directory into a list of numpy arrays.
     """
     files = sorted(f for f in os.listdir(data_dir) if f.endswith(".csv"))
-    return [np.loadtxt(os.path.join(data_dir, f)) for f in files]
+    return [fill_nan_gaps(np.loadtxt(os.path.join(data_dir, f))) for f in files]
 
 def load_csv_flight(data_dir):
     """
@@ -244,6 +307,18 @@ def average_z_dot(z, window=10):
     return z_dot_avg
 
 
+def smooth_derivative(z, dt, window=25):
+    """
+    Unbiased smoothed derivative: moving average with edge padding,
+    then central differences. (np.convolve 'same' pads with zeros,
+    which halves the derivative at the boundaries.)
+    """
+    z = np.asarray(z, dtype=float)
+    z_pad = np.pad(z, window // 2, mode="edge")
+    z_smooth = np.convolve(z_pad, np.ones(window) / window, mode="valid")
+    return np.gradient(z_smooth, dt)
+
+
 # =========================
 # 🔹 VISUALIZATION
 # =========================
@@ -256,12 +331,12 @@ def plot_measurement(z):
 
     drop_idx = find_drop_region(z)
     final_idx = get_final_index(z)
-
     collisions = get_collision_indices(z)
 
     t = np.arange(final_idx - drop_idx) * dt
 
     z_seg = z[drop_idx:final_idx]
+    
     z_dot = compute_derivative(z)
     z_dot_seg = z_dot[drop_idx:final_idx]
     fig, ax1 = plt.subplots(figsize=(12,5))
@@ -293,28 +368,3 @@ def plot_measurement(z):
     plt.show()
 
 
-def plot_all_measurements(data_dir):
-    z_list = load_csv_series(data_dir)
-    dt = 1/120
-
-
-    plt.figure(figsize=(12,5))
-    z_list[5]=z_list[5]+0.12
-    for i, z in enumerate(z_list):
-        drop_idx = find_drop_region(z,5,0.005)
-        final_idx = get_final_index(z)
-
-        t = np.arange(final_idx - drop_idx) * dt
-
-        plt.plot(t, z[drop_idx:final_idx], alpha=0.8, label=f"Trajectory {i+1}")
-
-    plt.xlabel("Time [s]")
-    plt.ylabel("z [m]")
-    plt.title("All trajectories in Scenario 2")
-    plt.grid(True)
-
-    # legend jobb felső sarok
-    plt.legend(loc="upper right")
-
-    plt.tight_layout()
-    plt.show()

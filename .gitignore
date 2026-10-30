@@ -1,2 +1,12 @@
-*__pycache__*
-venv
+__pycache__/
+*.pyc
+venv/
+.vscode/
+
+# external dependencies (cloned separately)
+acados/
+AIMotionLab-Virtual/
+
+# acados generated solver code
+c_generated_code/
+*_ocp.json

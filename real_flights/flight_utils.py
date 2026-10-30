@@ -68,11 +68,10 @@ def _optitrack_worker(mc, shm_name, lock, stop_event, ready_event, rigid_body_na
             # Wait for the next OptiTrack frame.
             mc.waitForNextFrame()
 
-            body = mc.rigidBodies.get(rigid_body_name)
             bb2 = mc.rigidBodies.get("bb2")
 
             # Skip this frame if the tracked body is not available.
-            if body is None or bb2 is None:
+            if bb2 is None:
                 continue
 
             h = bb2.position

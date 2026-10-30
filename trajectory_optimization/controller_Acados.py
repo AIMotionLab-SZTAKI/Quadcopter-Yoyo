@@ -3,7 +3,6 @@ from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 from utils.parameters import *
 from utils.support import (
     get_x_u_traj,
-    plot_trajectory_experiments,
     visualize_results,
     interpolation,
     get_hddot_opt_from_simU_and_simP,
@@ -175,7 +174,7 @@ class Controller_Acados(Controller):
         Single MPC step (CONTROL-LOOP compatible version).
         Behaves exactly like one iteration of control_loop().
         """
-
+       
         # --- Set initial state ---
         self.ocp_solver.set(0, "lbx", self.x0_val[:4])
         self.ocp_solver.set(0, "ubx", self.x0_val[:4])
@@ -238,11 +237,11 @@ class Controller_Acados(Controller):
         self.u_old_param = np.squeeze(simU_opt)
         return [h_i, h_dot_i, h_ddot_i]
    
-    def reset(self):
+    def reset(self,x0):
         """
         Reset the controller state (e.g., after an impact).
         """
-        super().__init__(x0_val, N, params)
+        super().__init__(x0, N, params)
         self.dt_old_param = 1000
         self.u_old_param = np.zeros(N)
         self.x_init = np.ones((N+1, 5))
@@ -279,7 +278,7 @@ class Controller_Acados(Controller):
         
         # --- Initial simulation state (only used in robust mode) ---
         x0_sim = x0.copy()
-        self.reset()
+        self.reset(x0)
         self.J_sim=np.random.uniform(J_mean-J_e,J_mean+J_e)
         self.alpha_sim=np.random.uniform(alpha_mean-alpha_e,alpha_mean+alpha_e)
         self.B=[]
@@ -405,19 +404,3 @@ class Controller_Acados(Controller):
                 
                 )
         
-    def trajectories(self, cycle_times, super_cyles, x0,
-        beta_avg=None, beta_min=None, beta_max=None):
-        self.control_loop_reset()
-        B, E, Js, alphas = [], [], [], []
-
-        for i in range(super_cyles):
-            self.control_loop(cycle_times, x0, True, beta_avg, beta_min, beta_max,False)
-
-            B.append(self.B)
-            E.append(self.E)
-            Js.append(self.J_sim)
-            alphas.append(self.alpha_sim)
-
-            self.control_loop_reset()
-        plot_trajectory_experiments(B, E, Js, alphas)
-        return B, E, Js, alphas

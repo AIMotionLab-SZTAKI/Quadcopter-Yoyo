@@ -119,5 +119,8 @@ The main entry points of the repository are:
 
 Documentation related to the project can be found in the `Documentations` folder:
 
-- **Documentation 1**: Control design and trajectory optimization framework
-- **Documentation 2**: System identification, state estimation, robustness tests, and release mechanism design
+- **Önlab 1** (`Onlab_1.pdf`): Control design and trajectory optimization framework
+- **Diplomaterv v1** (`Diplomaterv_v1.pdf`): System identification, state estimation, robustness tests, and release mechanism design
+- **TDK** (`TDK.pdf`, LaTeX source in `TDK_source.zip`): Control design for yoyo manipulation with a quadcopter
+
+Figures used in the documentation are stored in the `figures` folder.

@@ -1,10 +1,8 @@
 import numpy as np
 from matplotlib import pyplot as plt
 import casadi as ca
-from utils.parameters import dt_optitrack as dt
-from identification.dynamics import *
+from identification.dynamics import impact, g, rk4_step, radius, compute_theta
 from identification.preprocess_data import (
-    compute_L, compute_h,
     compute_derivative, find_drop_region,
     get_final_index
 )
@@ -32,7 +30,8 @@ class EKF:
         beta       – restitution coefficient for impacts
         x0         – initial state vector
         """
-
+        self.collision_event = False
+        self.start_flag=True
         # Store model parameters
         self.r0 = r0
         self.alpha = alpha
@@ -41,13 +40,13 @@ class EKF:
         self.L = L
         self.dt = dt
         self.beta = beta
-
+  
         # Toggle used to ensure impact reset happens only once per collision
-        self.toggle = True
-
+        self.timer = 0
         # Initial state vector
         self.x = x0
         self.h = self.x[2]  # store h for impact detection
+        
 
         # Build Casadi Jacobian functions for F(x,u) and H(x)
         # These are symbolic functions that compute Jacobians efficiently at runtime.
@@ -62,31 +61,30 @@ class EKF:
         # Larger values → EKF trusts measurements more.
         # Smaller values → EKF trusts its model more.
         self.P = np.diag([
-            1e-8,   # theta uncertainty (small)
-            1e-8,   # theta_dot uncertainty (small)
-            1e-5,   # h uncertainty (slightly larger)
-            1e-2    # h_dot uncertainty
+            5e+1,
+            5e+2,
+            1e-4,
+            1e-2
         ])
 
         # Process noise covariance Q
         # This encodes how uncertain the dynamics model is.
         # Larger Q → EKF allows states to change more freely.
         self.Q = np.diag([
-            1e-5,   # theta process noise
-            1e-5,   # theta_dot process noise
+            5e-2,   # theta process noise
+            5e-2,   # theta_dot process noise
             1e-6,   # h process noise (very small)
-            1e-6    # h_dot process noise (very small)
+            1e-5    # h_dot process noise (very small)
         ])
 
         # Measurement noise covariance R
         # Two measurements: z and h
         # The measurement of the h is more accurate
         # (rigidbody vs filtered pointcloud)
-        self.R = np.diag([5e-7, 1e-8])
+        self.R = np.diag([1e-4, 1e-7])
 
         # Identity matrix for covariance update
         self.I = np.eye(4)
-
 
     def reset(self):
         """
@@ -100,8 +98,9 @@ class EKF:
         """
         theta_dot = -self.x[1] * self.beta
         self.x[1] = theta_dot
-        self.P *= 1.1
-
+        self.P[0][0] *= 1.1
+        self.P[1][1] *= 1.1
+        
 
     def create_F_function(self):
         """
@@ -115,7 +114,7 @@ class EKF:
         u_sym = ca.SX.sym('u', 1)
 
         # Nonlinear dynamics
-        x_next = rk4_step(x_sym, self.r0, self.alpha, self.m, self.J, u_sym)
+        x_next = rk4_step(x_sym, self.r0, self.alpha, self.m, self.J, u_sym, self.dt)
 
         # Jacobian wrt state x
         F_expr = ca.jacobian(x_next, x_sym)
@@ -148,12 +147,14 @@ class EKF:
         x_k+1 = f(x_k, u_k)
         P_k+1 = F_k P_k F_k^T + Q
         """
-        # Nonlinear state propagation
-        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u)).flatten()
+       
+        
 
         # Linearization at current state and input
         F = np.array(self.F_ca(self.x, u))
-
+        # Nonlinear state propagation
+      
+        self.x = np.array(rk4_step(self.x, self.r0, self.alpha, self.m, self.J, u, self.dt)).flatten()
         # Covariance propagation
         self.P = F @ self.P @ F.T + self.Q
 
@@ -171,6 +172,7 @@ class EKF:
         h_meas – drone vertical position
         """
         # Predicted measurement
+        
         pred = g(self.x, self.L, self.r0, self.alpha)
         z_pred = float(pred[0])
         h_pred = float(pred[1])
@@ -191,12 +193,17 @@ class EKF:
         K = self.P @ H.T @ np.linalg.inv(S)
 
         # Impact detection and reset
-        if impact(self.h, z_pred, self.L) and self.toggle:
+       
+        if impact(h_measurement, z_measurement ,self.L)  and self.timer > 10 and not self.start_flag:
+            self.timer = 0
             self.reset()
-            self.toggle = False
-        elif not impact(self.h, z_pred, self.L):
-            self.toggle = True
-
+            
+            self.collision_event = True
+           
+        else:
+            self.collision_event = False
+        self.timer += 1
+        self.start_flag = False
         # State update
         self.x = self.x + (K @ self.y)
 
@@ -209,34 +216,52 @@ class EKF:
         One full EKF iteration:
         - prediction using input u
         - update using measurements z and h
+        
         """
+        
         self.predict(u)
         self.update(z_measurement, h_measurement)
+        
+        
+        
+       
         return self.x.copy()
-    def plot_ekf_results_identification(self, z_meas, h_meas,h_ddot):
+    def plot_ekf_results_identification(self, z_meas, h_meas, h_ddot):
         """
         Visualize EKF predictions vs measurements.
         z: measured spiral position
         h_meas: measured drone height (same length as z)
+        Red dotted vertical lines mark the time steps where the EKF
+        detected an impact and applied the reset.
         """
-        # Focus on the interesting drop region
-        self.L = compute_L(z_meas)
-        self.h = compute_h(z_meas)
-
+        plt.rcParams.update({
+            "font.size": 16,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "xtick.labelsize": 16,
+            "ytick.labelsize": 16,
+            "legend.fontsize": 16,
+        })
         # Cut region
         start = find_drop_region(z_meas)
         end = get_final_index(z_meas)
 
         z_meas = z_meas[start:end]
         h_meas = h_meas[start:end]
+        h_ddot = h_ddot[start:end]
 
         # Initial state
         theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
-        theta_dot0 = 0.0
+        theta_dot0 = 0
         h0 = h_meas[0]
         h_dot0 = 0.0
 
         self.x = np.array([theta0, theta_dot0, h0, h_dot0])
+
+        # Reset impact-detection bookkeeping so repeated calls start clean
+        self.timer = 0
+        self.start_flag = True
+        self.collision_event = False
 
         # Storage
         z_pred_list = []
@@ -244,16 +269,21 @@ class EKF:
         z_dot_pred_list = []
         z_meas_list = []
         h_meas_list = []
+        collision_indices = []
 
         # EKF loop
         for k in range(len(z_meas)):
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
+
+            # Record when the estimator triggered an impact reset
+            if self.collision_event:
+                collision_indices.append(k)
             
             # Predicted measurement (2D)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             z_pred = pred_vec[0]
             h_pred = pred_vec[1]
-            
+
             # Predicted z_dot
             z_dot_pred = x_est[1] * radius(x_est[0], self.r0, self.alpha)
 
@@ -276,18 +306,22 @@ class EKF:
 
         # Time axis
         t = np.arange(len(z_meas_list)) * self.dt
-
+        t_collisions = t[collision_indices]
+                # RMS error of the yoyo height estimate
+        z_err = z_meas_list - z_pred_list
+        rms_z = np.sqrt(np.mean(z_err**2))
+        print(f"RMS yoyo height error: {rms_z * 1000:.2f} mm")
         # Plot
-        fig, ax = plt.subplots(2, 1, figsize=(12, 8))
+        fig, ax = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
 
         # --- Position plot ---
         ax[0].plot(t, z_meas_list, label="Measured z", color="blue")
         ax[0].plot(t, z_pred_list, label="EKF z_pred", color="red")
         ax[0].plot(t, h_meas_list, label="Measured h", color="green")
         ax[0].plot(t, h_pred_list, label="EKF h_pred", color="orange")
+        ax[0].set_title("EKF – Yoyo Height Tracking")
         ax[0].set_ylabel("Position [m]")
         ax[0].grid(True)
-        ax[0].legend()
 
         # --- Velocity plot ---
         ax[1].plot(t, z_dot_meas, label="Measured z_dot", color="purple")
@@ -295,18 +329,160 @@ class EKF:
         ax[1].set_ylabel("Velocity [m/s]")
         ax[1].set_xlabel("Time [s]")
         ax[1].grid(True)
-        ax[1].legend()
+
+        # --- Detected impacts (red dotted vertical lines) ---
+        for a in ax:
+            for j, tc in enumerate(t_collisions):
+                a.axvline(tc, color="red", linestyle=":", linewidth=1.5,
+                          label="Detected impact" if j == 0 else None)
+
+        ax[0].legend(loc="upper right")
+        ax[1].legend(loc="upper right")
 
         plt.tight_layout()
         plt.show()
+    def plot_ekf_states(self, z_meas, h_meas, h_ddot):
+        """
+        Plot EKF estimated states.
 
+        State vector:
+            x = [theta, theta_dot, h, h_dot]
+
+        theta     : yoyo angular position [rad]
+        theta_dot : yoyo angular velocity [rad/s]
+        h         : drone height [m]
+        h_dot     : drone vertical velocity [m/s]
+        """
+        
+        # Cut region
+        start = find_drop_region(z_meas)
+        end = get_final_index(z_meas)
+
+        z_meas = z_meas[start:end]
+        h_meas = h_meas[start:end]
+        h_ddot = h_ddot[start:end]
+
+        # Initial state
+        theta0 = compute_theta(
+            z_meas[0],
+            self.L,
+            self.h,
+            self.r0,
+            self.alpha
+        )
+
+        theta_dot0 = 0.0
+        h0 = h_meas[0]
+        h_dot0 = 0.0
+
+        self.x = np.array([
+            theta0,
+            theta_dot0,
+            h0,
+            h_dot0
+        ])
+
+        # Storage for EKF states
+        theta_list = []
+        theta_dot_list = []
+        h_list = []
+        h_dot_list = []
+
+        # EKF loop
+        for k in range(len(z_meas)):
+
+            x_est = self.step(
+                z_meas[k],
+                h_meas[k],
+                h_ddot[k]
+            )
+
+            # Store estimated states
+            theta_list.append(x_est[0])
+            theta_dot_list.append(x_est[1])
+            h_list.append(x_est[2])
+            h_dot_list.append(x_est[3])
+
+        # Convert to numpy arrays
+        theta_list = np.array(theta_list)
+        theta_dot_list = np.array(theta_dot_list)
+        h_list = np.array(h_list)
+       
+        # Time axis
+        t = np.arange(len(theta_list)) * self.dt
+
+        # Plot
+        fig, ax = plt.subplots(4, 1, figsize=(12, 10), sharex=True)
+
+        # --- Theta ---
+        ax[0].plot(
+            t,
+            theta_list,
+            label=r"$\theta$"
+        )
+        ax[0].set_ylabel(r"$\theta$ [rad]")
+        ax[0].grid(True)
+        ax[0].legend()
+
+        # --- Theta dot ---
+        ax[1].plot(
+            t,
+            theta_dot_list,
+            label=r"$\dot{\theta}$"
+        )
+        ax[1].set_ylabel(r"$\dot{\theta}$ [rad/s]")
+        ax[1].grid(True)
+        ax[1].legend()
+
+        # --- Height ---
+        ax[2].plot(
+            t,
+            h_list,
+            label="$h$"
+        )
+        ax[2].set_ylabel("$h$ [m]")
+        ax[2].grid(True)
+        ax[2].legend()
+
+        # --- Height velocity ---
+        ax[3].plot(
+            t,
+            h_dot_list,
+            label=r"$\dot{h}$"
+        )
+        ax[3].set_ylabel(r"$\dot{h}$ [m/s]")
+        ax[3].set_xlabel("Time [s]")
+        ax[3].grid(True)
+        ax[3].legend()
+        plt.rcParams.update({
+            "font.size": 16,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "xtick.labelsize": 16,
+            "ytick.labelsize": 16,
+            "legend.fontsize": 16,
+        })
+
+        TEXTWIDTH_IN = 6.3  # set this to your \textwidth in inches (pt / 72.27)
+        plt.tight_layout()
+        plt.show()
     def plot_ekf_results_flight(self, z_meas, h_meas, h_ddot):
         """
         Visualize EKF flight results.
         Figure 1: Measured vs EKF-predicted height (h)
         Figure 2: Applied acceleration (h_ddot) as a separate plot
+        The simulation stops at the first time step where the EKF
+        prediction becomes NaN.
         """
-        
+        plt.rcParams.update({
+            "font.size": 16,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "xtick.labelsize": 16,
+            "ytick.labelsize": 16,
+            "legend.fontsize": 16,
+        })
+
         # Initial state
         theta0 = compute_theta(z_meas[0], self.L, self.h, self.r0, self.alpha)
         theta_dot0 = 0.0
@@ -315,63 +491,67 @@ class EKF:
 
         self.x = np.array([theta0, theta_dot0, h0, h_dot0])
 
-       
-        
-        # --- 2) Storage arrays ---
-      
+        # Reset impact-detection bookkeeping so repeated calls start clean
+        self.timer = 0
+        self.start_flag = True
+        self.collision_event = False
+
+        # --- Storage arrays ---
         h_pred_list = []
-      
-        z_meas_list = []
         h_meas_list = []
 
-        # --- 3) EKF loop over the flight data ---
+        # --- EKF loop over the flight data, stop at the first NaN ---
         for k in range(len(h_meas)):
-            
             x_est = self.step(z_meas[k], h_meas[k], h_ddot[k])
 
             # EKF-predicted measurement (z, h)
             pred_vec = np.array(g(x_est, self.L, self.r0, self.alpha)).flatten()
             h_pred = pred_vec[1]
-            
+
+            if np.isnan(h_pred):
+                print(f"EKF prediction became NaN at step {k} "
+                      f"(t = {k * self.dt:.3f} s), stopping.")
+                break
+
             # Store results
             h_pred_list.append(h_pred)
-            z_meas_list.append(z_meas[k])
             h_meas_list.append(h_meas[k])
 
-        # --- 4) Convert lists to numpy arrays ---
+        # --- Convert lists to numpy arrays ---
         h_pred_list = np.array(h_pred_list)
         h_meas_list = np.array(h_meas_list)
+        n = len(h_pred_list)            # number of valid steps
+        h_ddot_valid = np.asarray(h_ddot)[:n]
+
+        # RMS error of the drone height estimate
+        h_err = h_meas_list - h_pred_list
+        rms_h = np.sqrt(np.mean(h_err**2))
+        print(f"RMS drone height error: {rms_h * 1000:.2f} mm")
 
         # Time axis
-        t = np.arange(len(z_meas_list)) * self.dt
+        t = np.arange(n) * self.dt
 
         # ============================================================
         # FIGURE 1 — Height tracking (Measured vs EKF)
         # ============================================================
-        fig, ax = plt.subplots(2, 1, figsize=(12, 8))
+        fig, ax = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
 
         ax[0].plot(t, h_meas_list, label="Measured h", color="green")
         ax[0].plot(t, h_pred_list, label="EKF h_pred", color="orange")
-
-        ax[0].set_xlabel("Time [s]")
         ax[0].set_ylabel("Height [m]")
-        ax[0].set_title("EKF Flight – Height Tracking")
+        ax[0].set_title(f"EKF – Drone Height Tracking")
         ax[0].grid(True)
-        ax[0].legend()
-
+        ax[0].legend(loc="upper right")
 
         # ============================================================
-        # FIGURE 2 — acceleration (h_ddot)
+        # FIGURE 2 — Acceleration (h_ddot)
         # ============================================================
-
-
-        ax[1].plot(t, h_ddot, label="Applied acceleration (h_ddot)", color="red")
-
+        ax[1].plot(t, h_ddot_valid, label="Applied acceleration (h_ddot)", color="red")
         ax[1].set_xlabel("Time [s]")
         ax[1].set_ylabel("Acceleration [m/s²]")
-        ax[1].set_title("Applied acceleration Signal")
+        ax[1].set_title("Applied acceleration signal")
         ax[1].grid(True)
-        ax[1].legend()
+        ax[1].legend(loc="upper right")
 
         plt.tight_layout()
         plt.show()

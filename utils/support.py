@@ -7,7 +7,7 @@ import numpy as np
 from typing import Union
 from scipy.interpolate import CubicSpline
 from datetime import datetime
-
+from utils.parameters import params
 # --- Dynamics: RK4 integrator --- # Casadi compatible rk4 stepper function
 def rk4_step_CasADi(state, u, dt,J=J,alpha=alpha):
     # Unpack state vector
@@ -163,19 +163,29 @@ def build_time_grid(n_points, dt_opt_cat):
             i_cycle = len(dt_opt_cat) - 1
 
     return np.array(t_ends), np.array(t[:n_points])
-
-def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casadi"):
+def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casadi",
+                      filename=None):
     """
     Unified visualization for CasADi and acados results.
+    Colors and axis layout match robust_visualize_results_acados.
 
     Parameters:
     - x_opt: state vector (CasADi: w_opt, acados: x_opt)
-    - u_opt: control input
+    - u_opt: control input (drone vertical acceleration)
     - Tf: final time
     - dt_opt_cat: time steps
     - cyclenumber: only needed for CasADi
     - mode: "casadi" or "acados"
+    - filename: output file (default: "figures/<mode>_optimized_trajectories.pdf")
     """
+    plt.rcParams.update({
+        "font.size": 14,
+        "axes.titlesize": 14,
+        "axes.labelsize": 14,
+        "xtick.labelsize": 14,
+        "ytick.labelsize": 14,
+        "legend.fontsize": 14,
+    })
 
     # --- Extract states ---
     if mode == "casadi":
@@ -185,58 +195,76 @@ def visualize_results(x_opt, u_opt, Tf, dt_opt_cat, cyclenumber=None, mode="casa
         theta_opt     = x_opt[:, 0]
         theta_dot_opt = x_opt[:, 1]
         h_opt         = x_opt[:, 2]
-        h_dot_opt     = x_opt[:, 3]
         t_ends, tgrid = build_time_grid(len(x_opt), dt_opt_cat)
     else:
         raise ValueError("mode must be 'casadi' or 'acados'")
 
-    # --- Time grid ---
-   
+    tgrid = np.asarray(tgrid)
+    u_opt = np.asarray(u_opt).flatten()
+    t_u = tgrid[:len(u_opt)]           # inputs may have one sample fewer than states
 
-    # --- Number of subplots ---
-    n_plots = 4 if mode == "casadi" else 3
-    fig, axs = plt.subplots(n_plots, 1, figsize=(10, 12), sharex=True, constrained_layout=True)
-    fig.suptitle("Optimized Trajectories", fontsize=16)
+    # Same colors as in robust_visualize_results_acados
+    color_theta = "tab:blue"
+    color_theta_dot = "tab:orange"
+
+    fig, axs = plt.subplots(3, 1, figsize=(12, 6), sharex=True, constrained_layout=True)
 
     # --- Angular dynamics ---
-    axs[0].plot(tgrid, theta_opt, '--', label="Angle")
-    axs[0].plot(tgrid, theta_dot_opt, '--', label="Angular velocity")
-    axs[0].set_title("Yoyo angular dynamics")
-    axs[0].legend()
+    ax1 = axs[0]
 
-    # --- Height ---
-    axs[1].plot(tgrid, h_opt, '--', label="Drone height")
-    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '--', label="Yoyo height")
-    axs[1].set_title("Yoyo height and drone height")
-    axs[1].legend()
+    # Left y-axis: angular velocity
+    ax1.plot(tgrid, theta_dot_opt, '-', color=color_theta_dot, label="Angular velocity")
+    ax1.set_ylabel(r'$\dot{\theta}\,[\mathrm{rad/s}]$')
 
-    # --- Vertical velocity (only CasADi) ---
-    if mode == "casadi":
-        axs[2].plot(tgrid, h_dot_opt, '--', label="Vertical velocity")
-        axs[2].set_title("Vertical velocity")
-        axs[2].legend()
+    # Right y-axis: angle
+    ax2 = ax1.twinx()
+    ax2.plot(tgrid, theta_opt, '-', color=color_theta, label="Angle")
+    ax2.set_ylabel(r'$\theta\,[\mathrm{rad}]$')
 
-        axs[3].step(tgrid, u_opt, where="post", label="Control input")
-        axs[3].set_xlabel("Time [s]")
-        axs[3].legend()
-    else:
-        axs[2].step(tgrid, u_opt, where="post", label="Control input")
-        axs[2].set_xlabel("Time [s]")
-        axs[2].legend()
+    ax1.set_title("Yoyo angular dynamics")
+
+    # Combined legend
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax2.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2,
+               loc="center left", bbox_to_anchor=(1.05, 1))
+
+    # --- Yoyo height ---
+    axs[1].plot(tgrid, yoyo_height(theta_opt, h_opt), '-', color="tab:blue",
+                label="Yoyo height")
+    axs[1].set_title("Yoyo height")
+    axs[1].set_ylabel(r'$z\,[\mathrm{m}]$')
+    axs[1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
+
+    # --- Control input ---
+    axs[2].step(t_u, u_opt, where="post", color="tab:blue", label="Control input")
+    axs[2].set_title("Control input")
+    axs[2].set_xlabel("Time [s]")
+    axs[2].set_ylabel(r'$u\,[\mathrm{m/s^2}]$')
+    axs[2].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
 
     # --- MPC cycle boundaries ---
     for ax in axs:
-        for t in t_ends:
-            ax.axvline(t, color="red", linestyle="--", alpha=0.5)
+        for t_end in t_ends:
+            ax.axvline(t_end, color="red", linestyle="--", alpha=0.5)
+            ax.grid(True, alpha=0.6)
 
     # --- Save ---
-    filename = f"{mode}_optimized_trajectories.svg"
-    plt.savefig(filename, format="svg")
+    if filename is None:
+        filename = f"figures/{mode}_optimized_trajectories.pdf"
+    plt.savefig(filename, bbox_inches="tight")
     plt.show()
 
-
-
-def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
+def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat,
+                                    filename="figures/robust_acados_comparison.pdf"):
+    plt.rcParams.update({
+            "font.size": 14,
+            "axes.titlesize": 14,
+            "axes.labelsize": 14,
+            "xtick.labelsize": 14,
+            "ytick.labelsize": 14,
+            "legend.fontsize": 14,
+        })
     """
     Visualize ACADOS model vs robust simulation trajectories and control inputs.
     Plots yoyo height instead of drone height.
@@ -261,8 +289,8 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     yoyo_model = yoyo_height(theta_model,h_model)
     yoyo_sim   =yoyo_height(theta_sim,h_sim)
 
-    fig, axs = plt.subplots(3, 1, figsize=(12, 12), sharex=True, constrained_layout=True)
-    fig.suptitle("Robustness Test", fontsize=16)
+    fig, axs = plt.subplots(3, 1, figsize=(12, 6), sharex=True, constrained_layout=True)
+    
 
   
 
@@ -277,7 +305,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     ax1.plot(tgrid_model, theta_dot_model, '--', color=color_theta_dot,
             label="Controller angular velocity")
     ax1.plot(tgrid_sim, theta_dot_sim, '-', color=color_theta_dot,
-            label="Real angular velocity")
+            label="Simulated angular velocity")
     ax1.set_ylabel(r'$\dot{\theta}\,[\mathrm{rad/s}]$')
 
     # Right y-axis: angle
@@ -285,7 +313,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     ax2.plot(tgrid_model, theta_model, '--', color=color_theta,
             label="Controller angle")
     ax2.plot(tgrid_sim, theta_sim, '-', color=color_theta,
-            label="Real angle")
+            label="Simulated angle")
     ax2.set_ylabel(r'$\theta\,[\mathrm{rad}]$')
 
     ax1.set_title("Yoyo angular dynamics")
@@ -298,7 +326,7 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
 
     # --- Yoyo height dynamics ---
     axs[1].plot(tgrid_model, yoyo_model, '--', label="Controller yoyo height")
-    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Real yoyo height")
+    axs[1].plot(tgrid_sim, yoyo_sim, '-', label="Simulated yoyo height")
     axs[1].set_title("Yoyo height comparison")
     axs[1].set_ylabel(r'$z\,[\mathrm{m}]$')
     axs[1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
@@ -322,8 +350,8 @@ def robust_visualize_results_acados(modelX_cat, simX_cat, simU_cat, dt_opt_cat):
     for ax in axs:
         for t in t_ends_model:
             ax.axvline(t, color="red", linestyle="--", alpha=0.5)
-
-    plt.savefig("robust_acados_comparison.svg", format="svg")
+            ax.grid(True, alpha=0.6)
+    plt.savefig(filename, bbox_inches="tight")
     plt.show()
 # Save optimized trajectories to CSV
 def save_data(w_opt):
@@ -338,68 +366,6 @@ def save_data(w_opt):
         writer = csv.writer(file)
         writer.writerow(head)
         writer.writerows(csvdata)
-
-
-def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, dt_target=0.001):
-    """
-    Interpolate MPC trajectories using CubicSpline to a fixed simulation timestep (dt_target).
-    Handles old dt_old segment separately for limited computation time.
-    
-    Args:
-        h_opt, h_dot_opt, h_ddot_opt: arrays from OCP
-        dt_opt: new optimal timestep
-        dt_old: previous timestep
-        dt_target: desired simulation timestep
-        max_computing_time: threshold to switch from old dt to new dt
-
-    Returns:
-        [h_i, h_dot_i, h_ddot_i]: interpolated trajectories
-    """
-    # --- First iteration: very large dt_old, use dt_opt for entire traj ---
-    if dt_old > 100:
-        T = len(h_opt) * dt_opt
-        time_pos = np.linspace(0, T, len(h_opt))
-        time_ddot = np.linspace(0, T, len(h_ddot_opt))
-        time_sample = np.arange(0, T + dt_target, dt_target)
-
-        s_1 = CubicSpline(time_pos, h_opt, extrapolate=True)
-        s_2 = CubicSpline(time_pos, h_dot_opt, extrapolate=True)
-        s_3 = CubicSpline(time_ddot, h_ddot_opt, extrapolate=True)
-
-        return [s_1(time_sample), s_2(time_sample), s_3(time_sample)]
-
-    # --- Compute number of old steps ---
-    N_old = int(np.floor(max_computing_time / dt_old))
-    T_old = N_old * dt_old
-
-    time_old = np.linspace(0, T_old, N_old)
-    time_old_ddot = np.linspace(0, T_old, max(1, N_old-1))
-   
-    # Old segment splines
-    s_1_old = CubicSpline(time_old, h_opt[:N_old], extrapolate=True)
-    s_2_old = CubicSpline(time_old, h_dot_opt[:N_old], extrapolate=True)
-    s_3_old = CubicSpline(time_old_ddot, h_ddot_opt[:len(time_old_ddot)], extrapolate=True)
-    time_sample_old = np.arange(0, T_old, dt_target)
-
-    # --- New segment ---
-    N_new= N-N_old
-    T_new = N_new * dt_opt
-
-    time_new = np.linspace(0, T_new, N_new)
-    time_new_ddot = np.linspace(0, T_new, max(1, N_new-1))
-    s_1_new = CubicSpline(time_new, h_opt[-N_new:], extrapolate=True)
-    s_2_new = CubicSpline(time_new, h_dot_opt[-N_new:], extrapolate=True)
-    s_3_new = CubicSpline(time_new_ddot, h_ddot_opt[-len(time_new_ddot):], extrapolate=True)
-    time_sample_new = np.arange(dt_target, T_new + dt_target, dt_target) 
-
-    # Concatenate old + new
-    h_i = np.concatenate([s_1_old(time_sample_old), s_1_new(time_sample_new)])
-    h_dot_i = np.concatenate([s_2_old(time_sample_old), s_2_new(time_sample_new)])
-    h_ddot_i = np.concatenate([s_3_old(time_sample_old), s_3_new(time_sample_new)])
-
-    return [h_i, h_dot_i, h_ddot_i]
-
-
 
 
 # Extract state, control and parameter trajectories from ACADOS solver
@@ -420,20 +386,62 @@ def get_x_u_traj(ocp_solver: Union[AcadosOcpSolver, AcadosCasadiOcpSolver], N_ho
 
 
 # Construct vertical acceleration trajectory considering dead time
-def get_hddot_opt_from_simU_and_simP(simU, simP, N, dt_old,dt_new):
-    h_ddot_opt = np.zeros(N)
-    if dt_old>1:
-        dt=dt_new
-    else:
-        dt=dt_old
-    for i in range(N):
-        if dt *i < max_computing_time and dt !=dt_new:
-            h_ddot_opt[i] = simP[i, 1]   
-        else:
-            h_ddot_opt[i] = simU[i,0]      # control-based acceleration
+def ocp_node_dts(N, dt_old, dt_new):
+    """
+    Length of each OCP shooting interval, same rule as the activation in
+    Controller_Acados.create_model: node i still runs with the previous
+    dt_old (and u_old) while (i + 0.05) * dt_old < max_computing_time.
+    With dt_old = 1000 (first cycle) every node uses dt_new.
+    """
+    i = np.arange(N)
+    old = (i + 0.05) * dt_old < max_computing_time
+    return np.where(old, dt_old, dt_new), old
 
-    h_ddot_opt.squeeze()
+def get_hddot_opt_from_simU_and_simP(simU, simP, N, dt_old,dt_new):
+    _, old = ocp_node_dts(N, dt_old, dt_new)
+    # old nodes: previous control (parameter), others: control-based acceleration
+    h_ddot_opt = np.where(old, simP[:N, 1], simU[:N, 0])
     return h_ddot_opt
+
+def interpolation(h_opt, h_dot_opt, h_ddot_opt, dt_opt, dt_old, dt_target=0.001):
+    """
+    Sample the OCP trajectory on a fixed time grid (dt_target).
+    Uses the OCP's own node times (old dt_old nodes, then dt_opt nodes) and
+    its piecewise-constant acceleration, so h and h_dot are integrated
+    exactly between the nodes, like the ERK integrator does.
+
+    Args:
+        h_opt, h_dot_opt: node states from the OCP (N+1 values)
+        h_ddot_opt: acceleration applied on each interval (N values)
+        dt_opt: new optimal timestep
+        dt_old: previous timestep (1000 in the first cycle)
+        dt_target: desired sampling timestep
+
+    Returns:
+        [h_i, h_dot_i, h_ddot_i]: sampled trajectories, sample k at k*dt_target
+    """
+    h_opt = np.asarray(h_opt, dtype=float).ravel()
+    h_dot_opt = np.asarray(h_dot_opt, dtype=float).ravel()
+    u = np.asarray(h_ddot_opt, dtype=float).ravel()
+    n = len(u)
+
+    dts, _ = ocp_node_dts(n, dt_old, dt_opt)
+    t_nodes = np.concatenate([[0.0], np.cumsum(dts)])
+
+    n_samples = int(np.floor(t_nodes[-1] / dt_target + 1e-9)) + 1
+    t = np.arange(n_samples) * dt_target
+
+    i = np.clip(np.searchsorted(t_nodes, t, side="right") - 1, 0, n - 1)
+    tau = t - t_nodes[i]
+
+    h_i = h_opt[i] + h_dot_opt[i] * tau + 0.5 * u[i] * tau**2
+    h_dot_i = h_dot_opt[i] + u[i] * tau
+    h_ddot_i = u[i]
+
+    return [h_i, h_dot_i, h_ddot_i]
+
+
+
 def V(x):
     
     theta, theta_dot, h, h_dot = x
@@ -462,59 +470,3 @@ def get_energies(x_opt):
     plt.grid()
     plt.show()
     return np.array(K), np.array(P), np.array(L)
-def plot_trajectory_experiments(B, E, Js, alphas):
-    """
-    B: list of lists (beta samples per run)
-    E: list (error per run)
-    Js: list (J per run)
-    alphas: list (alpha per run)
-    """
-
-    # --- Flatten beta ---
-    B_flat = np.concatenate(B)
-
-    fig = plt.figure(figsize=(14, 10), constrained_layout=True)
-
-    # =========================
-    # 1. Error per run
-    # =========================
-    ax1 = plt.subplot(2, 2, 1)
-    ax1.plot(E, marker='o')
-    ax1.set_title("Error per run")
-    ax1.set_xlabel("Run index")
-    ax1.set_ylabel("Error")
-    ax1.grid()
-
-    # =========================
-    # 2. Beta distribution
-    # =========================
-    ax2 = plt.subplot(2, 2, 2)
-    ax2.hist(B_flat, bins=30)
-    ax2.axvline(stats["beta_avg"], color='red', linestyle='--', label=f"Beta avg: {stats["beta_avg"]:.4f}")
-    ax2.set_title("Beta distribution")
-    ax2.set_xlabel("beta")
-    ax2.set_ylabel("count")
-    ax2.grid()
-
-    ax3 = plt.subplot(2, 2, 3)
-
-    runs = np.arange(len(Js))
-
-    ax3.plot(runs, Js, marker='o', label="J_k")
-    ax3.axhline(J_mean, color='red', linestyle='--')
-    ax3.set_xlabel("Run index")
-    ax3.set_ylabel("Parameter value")
-    ax3.set_title("J over runs")
-    ax3.legend()
-    ax3.grid()
-    
-    ax4 = plt.subplot(2, 2, 4)
-    ax4.plot(runs, alphas, marker='o', label="alpha_k")
-    ax4.axhline(alpha_mean, color='red', linestyle='--')
-    ax4.set_title("alpha over runs")
-    ax4.set_xlabel("Run index")
-    ax4.set_ylabel("Parameter value")
-    ax4.legend()
-    ax4.grid()
-
-    plt.show()

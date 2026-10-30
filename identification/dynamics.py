@@ -18,13 +18,13 @@ def radius(theta, r0, alpha):
     return r0 + alpha * theta
 
 
-def impact(h, z, L):
+def impact(h_measurement, z_measurement,L):
     """
     Check if a collision occurs.
     
     Collision happens if the distance from z to the top h exceeds L.
     """
-    return (h - z) > L
+    return h_measurement -z_measurement > L + 0.005
 
 
 def compute_theta(z, L, h, r0, alpha):
@@ -43,7 +43,7 @@ def compute_theta(z, L, h, r0, alpha):
 # 🔹 MEASUREMENT FUNCTION
 # =========================
 
-def g_theta(x, L,h, r0, alpha):
+def g_theta(x, L,h , r0, alpha):
     theta = x[0]
     return (h - L + r0 * theta + 0.5 * alpha * theta**2)
 
@@ -54,11 +54,11 @@ def g(x, L, r0, alpha):
     
     z = h - L + r0*theta + 0.5*alpha*theta^2
 
-    of course we can measur the heigh of the drone as well h
+    of course we can meassure the height of the drone as well as h
     """
     theta = x[0]
     h = x[2]
-    return ca.vertcat(h - L + r0 * theta + 0.5 * alpha * theta**2,h)
+    return ca.vertcat(h - L + r0 * theta + 0.5 * alpha * theta**2, h)
 
 
 # =========================
@@ -105,7 +105,7 @@ def f_theta(x, r0, alpha, m, J, u=0):
 # 🔹 NUMERICAL INTEGRATION
 # =========================
 
-def rk4_step(x, r0, alpha, m, J, u):
+def rk4_step(x, r0, alpha, m, J, u, dt):
     """
     Single Runge-Kutta 4th order step for integrating dynamics.
     
@@ -118,7 +118,7 @@ def rk4_step(x, r0, alpha, m, J, u):
 
     return x + dt/6 * (k1 + 2*k2 + 2*k3 + k4)
 
-def rk4_step_theta(x, r0, alpha, m, J, u):
+def rk4_step_theta(x, r0, alpha, m, J, u, dt):
     """
     Single Runge-Kutta 4th order step for integrating dynamics.
     

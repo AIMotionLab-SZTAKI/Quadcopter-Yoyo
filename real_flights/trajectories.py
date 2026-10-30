@@ -15,49 +15,83 @@ sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
 from identification.dynamics import g,compute_theta
-from utils.parameters import N ,params,dt_min,x0_val
+from utils.parameters import N ,params,dt_min,h_max,h_min,grav
 from state_estimation.kalman_filter import EKF
 from utils.support import ts
 import numpy as np
 
-import subprocess
-PASSWORD = "2525"
 
 
-def solver_worker(x0, output_q, controller):
-    # Background process that solves one OCP segment.
-    # Runs ACADOS with initial state x0 and returns pos/vel/acc splines.
+def rk4_step_theta_np(x, u, dt):
+    # NumPy version of dynamics.rk4_step_theta (no CasADi overhead in the real-time loop)
+    def f(x):
+        r = params["r0"] + params["alpha"] * x[0]
+        I = params["J"] + params["m"] * r**2
+        return np.array([x[1], -params["m"] * r * (grav + u) / I])
+    k1 = f(x)
+    k2 = f(x + dt/2 * k1)
+    k3 = f(x + dt/2 * k2)
+    k4 = f(x + dt * k3)
+    return x + dt/6 * (k1 + 2*k2 + 2*k3 + k4)
 
-    controller.x0_val = x0
+
+def solver_worker_loop(request_q, output_q):
+    # Persistent background process that solves the OCP segments.
+    # It is started once, before the flight, so no fork/join happens
+    # inside the real-time loop. The controller (and its warm-start
+    # parameters dt_old_param / u_old_param) lives only in this process.
 
     try:
-        # Run ACADOS solver
-        pos, vel, acc = controller.solve()
-        print(f"[{ts()}] Done EVENT-BASED WORKER")
-
-        # Send successful result back to main process
-        output_q.put({
-            "pos": pos,
-            "vel": vel,
-            "acc": acc,
-            "emergency": False,
-            "timestamp": time.time()
-        })
-
+        controller = Controller_Acados(None, N, params)
     except Exception as e:
-        # ACADOS failed → emergency fallback
-        print(f"[{ts()}] WORKER SOLVE FAILED – EMERGENCY MODE: {e}")
-      
-        output_q.put({
-            "emergency": True,
-            "error": str(e),
-        })
+        output_q.put({"ready": False, "error": str(e)})
+        return
+    output_q.put({"ready": True})
+
+    while True:
+        request = request_q.get()
+        if request is None:             # shutdown request
+            break
+        request_id, x0 = request
+        controller.x0_val = x0
+
+        try:
+            # Run ACADOS solver
+            pos, vel, acc = controller.solve()
+            print(f"[{ts()}] Done EVENT-BASED WORKER")
+            # Send successful result back to main process
+            # u_old_param / dt_old_param are what the NEXT solve assumes the
+            # drone flies until that solve is ready, so send them along
+            output_q.put({
+                "id": request_id,
+                "pos": pos,
+                "vel": vel,
+                "acc": acc,
+                "u_hold": np.array(controller.u_old_param, dtype=float),
+                "dt_hold": float(controller.dt_old_param),
+                "emergency": False,
+                "timestamp": time.time()
+            })
+
+        except Exception as e:
+            # ACADOS failed → emergency fallback
+            print(f"[{ts()}] WORKER SOLVE FAILED – EMERGENCY MODE: {e}")
+
+            output_q.put({
+                "id": request_id,
+                "emergency": True,
+                "error": str(e),
+            })
 
 class OCPYoyoTrajectory:
     """
     Manages event-based MPC trajectory segments.
-    First segment is solved synchronously.
-    Later segments are solved asynchronously in a worker process.
+    Segments are solved asynchronously in one persistent worker process,
+    which is started in the constructor (before the flight).
+
+    While a new segment is being solved, the drone flies exactly what the
+    OCP assumes for that time: the previous control u_old_param[i] on a
+    dt_old_param grid, integrated from the new initial state x0.
     """
 
     def __init__(self, num_periods):
@@ -66,163 +100,201 @@ class OCPYoyoTrajectory:
         self.x0 = None                          # initial state for each segment
         self.acados_error_flag = False          # emergency flag
 
-        # Main ACADOS controller instance
-        self.controller = Controller_Acados(self.x0, N, params)
-
         # Cubic spline references for pos/vel/acc
         self.pos_ref = None
         self.vel_ref = None
         self.acc_ref = None
 
-        self.worker_done = False                # async worker finished?
-        self.T = 0                              # duration of current spline
-        self.max_computing_time = 0.5           # minimum time before switching
+        self.max_computing_time = params["max_computing_time"]    # minimum time before switching
+        self.T = self.max_computing_time
 
         # Async worker communication
+        self.request_q = Queue()
         self.output_q = Queue()
-        self.worker = None
+        self.request_id = 0                     # id of the latest solve request
+        self.pending = False                    # waiting for a worker result?
 
-
-    def start_segment_solve(self, x0):
-        """
-        Start solving the next OCP segment.
-        First segment → synchronous solve.
-        Later segments → asynchronous worker process.
-        """
-        self.x0 = x0
-        self.controller.x0_val = x0
-
-        if self.actual_periods == 0:
-            # First segment solved in blocking mode
-            print(f"[{ts()}] FIRST SOLVE START")
-            try:
-                pos, vel, acc = self.controller.solve()
-                print(f"[{ts()}] FIRST SOLVE DONE – SPLINE INITIALIZED")
-                self._update_splines(pos, vel, acc)
-            except Exception as e:
-                print(f"[{ts()}] FIRST SOLVE FAILED – EMERGENCY MODE: {e}")
-                self.acados_error_flag=True
-            return
-
-        # Later segments solved asynchronously
-        print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
-        self.output_q = Queue()
+        # Control the next OCP assumes before its solution is ready
+        # (copy of the worker's u_old_param / dt_old_param)
+        self.u_hold = None
+        self.dt_hold = None
+        self.T_hold_ocp = 0.0                   # length of the OCP's old phase
 
         self.worker = Process(
-            target=solver_worker,
-            args=(x0, self.output_q, self.controller),
+            target=solver_worker_loop,
+            args=(self.request_q, self.output_q),
             daemon=True
         )
         self.worker.start()
 
+        # Block until the worker has built the ACADOS solver
+        msg = self.output_q.get()
+        if not msg["ready"]:
+            raise RuntimeError(f"ACADOS worker could not start: {msg['error']}")
 
 
-    def _poll_worker_result(self):
+    def start_segment_solve(self, x0):
         """
-        Check if the async worker has produced a new solution.
-        If yes, update splines and clean up the worker.
+        Send a new OCP segment to the persistent worker (non-blocking)
+        and switch to the hold reference until its solution arrives.
         """
-        if self.worker is None:
+        self.x0 = x0
+
+        if self.u_hold is None:
+            # First segment: the OCP has no old phase (dt_old_param = 1000),
+            # so just hold x0 until its solution arrives
+            self._set_constant_hold(x0)
+        else:
+            self._set_previous_control_hold(x0)
+
+        print(f"[{ts()}] STARTING EVENT-BASED WORKER (x0={x0})")
+        self.request_id += 1
+        self.request_q.put((self.request_id, x0))
+        self.pending = True
+        self.actual_periods += 1
+
+
+    def _set_constant_hold(self, x0):
+        h0 = float(x0[2])
+        self.pos_ref = lambda t: h0
+        self.vel_ref = lambda t: 0.0
+        self.acc_ref = lambda t: 0.0
+        self.T = self.max_computing_time
+        self.T_hold_ocp = 0.0
+
+
+    def _set_previous_control_hold(self, x0):
+        # Same as the switching dynamics in Controller_Acados.create_model:
+        # node i lasts dt_hold and uses u_hold[i], starting from x0
+        u = self.u_hold
+        dt = self.dt_hold
+        n = len(u)
+
+        h = np.empty(n + 1)
+        v = np.empty(n + 1)
+        h[0], v[0] = float(x0[2]), float(x0[3])
+        for i in range(n):
+            h[i+1] = h[i] + v[i] * dt + 0.5 * u[i] * dt**2
+            v[i+1] = v[i] + u[i] * dt
+
+        def node(t):
+            i = min(max(int(t // dt), 0), n - 1)
+            return i, min(t - i * dt, dt)
+
+        def pos(t):
+            i, tau = node(t)
+            return h[i] + v[i] * tau + 0.5 * u[i] * tau**2
+
+        def vel(t):
+            i, tau = node(t)
+            return v[i] + u[i] * tau
+
+        def acc(t):
+            return u[node(t)[0]]
+
+        self.pos_ref, self.vel_ref, self.acc_ref = pos, vel, acc
+        self.T = n * dt
+
+        n_old = sum(1 for i in range(n)
+                    if (i + 0.05) * dt < self.max_computing_time)
+        self.T_hold_ocp = n_old * dt
+
+
+    def _poll_worker_result(self, t):
+
+        if not self.pending:
             return
 
-        if not self.output_q.empty():
-            msg = self.output_q.get()
-            self.acados_error_flag = msg["emergency"]
-            if self.acados_error_flag==True:
-                self.worker.join()
-                self.worker = None
-                return    
-            # Update spline references
-            self._update_splines(msg["pos"], msg["vel"], msg["acc"])
+        try:
+            msg = self.output_q.get_nowait()
+        except queue.Empty:
+            return
 
-            # Worker finished → join and clear
-            self.worker.join()
-            self.worker = None
+        # Result of an older request that was superseded → ignore it
+        if msg["id"] != self.request_id:
+            return
 
+        self.pending = False
+        self.acados_error_flag = msg["emergency"]
+        if self.acados_error_flag:
+            print(f"[{ts()}] ACADOS ERROR: {msg['error']}")
+            return
+
+        if t > self.T_hold_ocp > 0:
+            print(f"[{ts()}] WARNING: solution arrived at t={t:.3f}s, "
+                  f"after the OCP's old phase ({self.T_hold_ocp:.3f}s)")
+
+        # Hold profile for the next segment
+        self.u_hold = msg["u_hold"]
+        self.dt_hold = msg["dt_hold"]
+
+        spline_result = self._update_splines(
+            msg["pos"],
+            msg["vel"],
+            msg["acc"]
+        )
+        if spline_result is False:
+            self.acados_error_flag = True
 
 
     def _update_splines(self, pos, vel, acc):
-        """
-        Build cubic spline references from the solved trajectory.
-        """
+
         dt = 0.001
-        self.T = len(pos) * dt
-        t_nodes = np.arange(0, self.T, dt)
+        n = len(pos)
+        self.T = (n - 1) * dt
 
-        self.pos_ref = CubicSpline(t_nodes, pos)
-        self.vel_ref = CubicSpline(t_nodes, vel)
-        self.acc_ref = CubicSpline(t_nodes, acc)
+        t_nodes = np.linspace(0, self.T, n)
 
-        self.actual_periods += 1
+        try:
+            pos_ref = CubicSpline(t_nodes, pos)
+            vel_ref = CubicSpline(t_nodes, vel)
+            acc_ref = CubicSpline(t_nodes, acc)
+
+        except Exception as e:
+            print(f"[{ts()}] SPLINE CREATION FAILED: {e}")
+            return False
+
+        # Csak akkor írjuk felül a jelenlegi spline-okat,
+        # ha mindhárom sikeresen létrejött
+        self.pos_ref = pos_ref
+        self.vel_ref = vel_ref
+        self.acc_ref = acc_ref
+
         print(f"[{ts()}] NEW SPLINE READY (T={self.T:.3f}s)")
-
+        return True
 
 
     def evaluate(self, t):
         """
-        Evaluate the current spline at time t.
-        If enough time passed, check for new worker results.
+        Evaluate the current reference at segment time t.
+        The new spline also starts at x0 and its first part is the same
+        hold phase, so it can be switched in as soon as it arrives.
         """
-        if t >= self.max_computing_time:
-            self._poll_worker_result()
 
-        pos = float(self.pos_ref(t))
-        vel = float(self.vel_ref(t))
-        acc = float(self.acc_ref(t))
+        self._poll_worker_result(t)
+
+        # Hold the end of the spline instead of extrapolating the cubic
+        t_ref = min(t, self.T)
+
+        pos = float(self.pos_ref(t_ref))
+        vel = float(self.vel_ref(t_ref))
+        acc = float(self.acc_ref(t_ref))
 
         status = 1.0 if t < self.T else 0.8
         return [pos, vel, acc, status ,0]
 
-
-
-    # ------------------------------------------------------------------
-    def plot_segment(self, x0, dt=0.01):
-        """
-        Run one full trajectory segment:
-        - start solving the segment
-        - evaluate the reference over time
-        - plot the results
-        """
-        self.x0 = x0
-        print(f"[{ts()}] EVAL SEGMENT START")
-        self.start_segment_solve(x0)
-        if self.acados_error_flag==False:
-            times   = np.arange(0.0, self.T, dt)
-            results = []
-
-            for t in times:
-                time.sleep(0.02)  # simulate real-time evaluation
-                print(f"[{ts()}] t={t:.3f}s")
-                results.append(self.evaluate(t))
-
-            results = np.array(results)
-            
-
-            # Plotting
-            fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-            labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-
-            for ax, data, label in zip(axes, results[:, :3].T, labels):
-                ax.plot(times, data)
-                ax.set_ylabel(label)
-                ax.grid(True)
-
-            axes[-1].set_xlabel("Time [s]")
-            fig.suptitle(f"Sinusoidal Trajectory N={self.num_periods}")
-            plt.tight_layout()
-            plt.show()
-            
-        if self.actual_periods >= self.num_periods:
-            self.close()
-
-
     # ------------------------------------------------------------------
     def close(self):
         """
-        Clean up worker process if still running.
+        Stop the worker process. Call only after the flight, never inside
+        the real-time loop.
         """
-        if self.worker is not None:
-            self.worker.join()
+        if self.worker is not None and self.worker.is_alive():
+            self.request_q.put(None)
+            self.worker.join(timeout=2.0)
+            if self.worker.is_alive():
+                self.worker.terminate()
+        self.worker = None
 class SinusoidalTrajectory:
     """
     Vertical trajectory: takeoff → sinusoidal hover → land.
@@ -262,7 +334,8 @@ class SinusoidalTrajectory:
         self._t2 = takeoff_duration + self._sine_duration
         self._t3 = takeoff_duration + self._sine_duration + landing_duration
         self.duration = self._t3
-
+        self.servo_flag=0
+        self.toggle=True
     # ------------------------------------------------------------------
     @staticmethod
     def _min_jerk(t, T, h0, h1):
@@ -282,10 +355,15 @@ class SinusoidalTrajectory:
     def evaluate(self, t):
         """Return [pos_ref, vel_ref, acc_ref, status] at trajectory time t [s]."""
         t = max(0.0, min(t, self._t3))
-
+        
         if t <= self._t1:
             pos, vel, acc = self._min_jerk(t, self.takeoff_duration, 0.0, self.hover_height)
         elif t <= self._t2:
+            if self.toggle:
+                self.servo_flag=1
+                self.toggle=False
+            else:
+                self.servo_flag=0            
             ts   = t - self._t1
             w    = 2.0 * math.pi * self.frequency
             pos  = self.hover_height + self.amplitude * math.sin(w * ts)
@@ -296,30 +374,9 @@ class SinusoidalTrajectory:
                                            self.hover_height, 0.0)
 
         status = 1.0 if t < self._t3 else 0.8
-        return [pos, vel, acc, status,0]
+        return [pos, vel, acc, status,self.servo_flag]
 
-    # ------------------------------------------------------------------
-    def plot(self, dt=0.01):
-        """Plot position, velocity, and acceleration vs time."""
-        import numpy as np
-        import matplotlib.pyplot as plt
 
-        times   = np.arange(0.0, self._t3 + dt, dt)
-        results = np.array([self.evaluate(t) for t in times])
-
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle(f"Sinusoidal Trajectory  "
-                     f"(A={self.amplitude} m, f={self.frequency} Hz, "
-                     f"N={self.num_periods})")
-        plt.tight_layout()
-        plt.show()
 
 class TakeoffTrajectory:
     """
@@ -392,28 +449,7 @@ class TakeoffTrajectory:
         return [pos, vel, acc, status,0]
 
     # ------------------------------------------------------------------
-    def plot_segment(self, dt=0.01):
-        """
-        Plot position, velocity, and acceleration over time.
-        """
-        import numpy as np
-        import matplotlib.pyplot as plt
 
-        times = np.arange(0.0, self.T + dt, dt)
-        results = np.array([self.evaluate(t) for t in times])
-
-        fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
-        labels = ["Position [m]", "Velocity [m/s]", "Acceleration [m/s²]"]
-
-        for ax, data, label in zip(axes, results[:, :3].T, labels):
-            ax.plot(times, data)
-            ax.set_ylabel(label)
-            ax.grid(True)
-
-        axes[-1].set_xlabel("Time [s]")
-        fig.suptitle("Takeoff Trajectory")
-        plt.tight_layout()
-        plt.show()
 
 
 class LandingTrajectory:
@@ -463,7 +499,6 @@ class LandingTrajectory:
             [pos_ref, vel_ref, acc_ref, status]
         """
         t = max(0.0, min(t, self.T))
-        print(t)
         # Landing phase → minimum‑jerk descent
         if t <= self.T:
             pos, vel, acc = self._min_jerk(
@@ -524,49 +559,47 @@ class Orchestrator:
     """
 
     def __init__(self, takeoff_duration, hover_duration, landing_duration,
-                 hover_height, num_periods, ekf_debug_flag=True):
+        hover_height, num_periods, streaming_dt=0.02, debug_flag=True):
         # Predefined trajectory primitives
         self.takeoff   = TakeoffTrajectory(takeoff_duration, hover_height)
         self.hover     = HoverTrajectory(hover_duration, hover_height)
         self.landing   = LandingTrajectory(landing_duration, hover_height)
         self.ocp_yoyo  = OCPYoyoTrajectory(num_periods)
-
+        self.release_error_flag=False
+        self.release_timer=0
         # Optional sinusoidal debug trajectory (bypasses OCP)
         self.sinusoidal = SinusoidalTrajectory(
-            takeoff_duration=3.0,
-            landing_duration=3.0,
-            hover_height=0.7,
+            takeoff_duration=0.0,
+            landing_duration=0.0,
+            hover_height=hover_height,
             amplitude=0.3,
-            frequency=0.5,
-            num_periods=4
+            frequency=0.3,
+            num_periods=num_periods
         )
 
         # Initial orchestrator state
         self.status = "init"              # state machine entry point
-        self.x = [100,0,0.1,0]            # initial EKF state estimate, will be overwrite in the first
+        self.x = None                     # initial EKF state estimate, will be overwrite in the first
                                           # period of the yoyo ocp
         self.actual_periods = self.ocp_yoyo.actual_periods
         self.num_periods = num_periods
-
+        self.dt = streaming_dt
         # Active trajectory generator (updated by state machine)
         self.active_paradigm = self.takeoff
         self.local_time_begin = 0         # timestamp of current segment start
-
         # EKF instance for state estimation
-        self.filter = EKF(
-            params["r0"], params["alpha"], params["m"], params["J"],
-            params["L"], 0.001, params["beta"], self.x
-        )
+        
 
         # Logging buffers
         self.setpoints = []
         self.timestamps = []
         self.filter_outputs = []
-
+        self.filter_timestamps= []
+        self.collisions = []
         # Flags
         self.start_flag = False           # external trigger to start OCP
         self.emergency_flag = False       # exeternal trigger to emergency landing
-        self.debug_flag = ekf_debug_flag  # use sinusoid instead of OCP
+        self.debug_flag = debug_flag  # use sinusoid instead of OCP
         self.sp = None                    # last setpoint
 
         # Measurement logs
@@ -576,59 +609,56 @@ class Orchestrator:
         self.ocp_z_meas_points=[]
         self.ocp_h_meas_points=[]
         self.ocp_h_ddot_points=[]
+        self.ocp_setpoints=[]
         self.ocp_filter_outputs=[]
+        self.ocp_ctrl_states=[]
         self.ocp_timestamps=[]
+        # Controller's own state estimate (open-loop prediction from x0)
+        self.x_ctrl=None
+        self.ctrl_request_id=None
+        self.t_ctrl_prev=None
+        self.h_ddot_ctrl_prev=0.0
         self.z_prev=None
         self.h_prev=None
-    def check_emergency(self):
-        """
-        Detect unsafe physical conditions:
-            - h > 2 m (too high)
-            - z < 0.1 m (string slack / invalid geometry)
-            - commanded height sp[0] > 2 m
-        If no setpoint exists yet (sp=None), only state-based checks are used.
-        """
+        self.filter=None
+        # Release detection (hover_release): EKF starts when the string is
+        # release_dz longer than at rest, the first OCP after
+        # release_settle_ticks EKF steps
+        self.release_dz = 0.01
+        self.release_settle_ticks = 3
+        self.release_rest_offset = None
+        self.release_detected = False
+        self.release_ekf_steps = 0
+    def _check_emergency_by_state(self,h_meas,z_meas):
+
+
         if self.sp is None:
+            if self.x[2] > h_max:
+                print("The drone height is exceed the h_max by the measuremnt")
+            if  g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17:
+                print("The yoyo height below is then the platform")          
             return (
-                self.x[2] > 2 or
-                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.1
+                self.x[2] > h_max or
+                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17
             )
         else:
+            if self.x[2] > h_max or h_meas>h_max:
+                print("The drone height is exceed the h_max by the measuremnt")
+            if  g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17 or z_meas < 0.17:
+                print("The yoyo height below is then the platform")
+            if self.sp[0] > h_max:
+                print("The drone height is exceed the h_max by the control")
             return (
-                self.x[2] > 2 or
-                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.1 or
-                self.sp[0] > 2
+                self.x[2] > h_max or
+                g(self.x, params["L"], params["r0"], params["alpha"])[0] < 0.17 or
+                self.sp[0] > h_max or h_meas>h_max or z_meas < 0.17
             )
 
-    def init_orchestrator(self):
-        """
-        Initialize the first active trajectory:
-            - Debug mode → sinusoidal trajectory
-            - Normal mode → minimum‑jerk takeoff, and OCP
-        """
-        if self.debug_flag:
-            self.active_paradigm = self.sinusoidal
-            self.T = self.sinusoidal.duration
-            self.status = "debug"
-            self.filter.x = self.x[0:4]   
-        else:
-            self.active_paradigm = self.takeoff
-            self.T = self.takeoff.T
-            self.status = "takeoff"
+    def _init_orchestrator(self,t):
 
-    def evaluate(self, t, z_meas_param, h_meas_param):
-        """
-        Main orchestrator loop executed every control cycle.
-        Steps:
-            1. Log measurements
-            2. Initialize if needed
-            3. Check emergency conditions
-            4. Evaluate active trajectory 
-            5. Run state transitions
-            6. Run EKF update
-            7. Return current setpoint
-        """
-
+        self._set_state(t,"takeoff",self.takeoff)
+        
+    def _log_measurements(self,z_meas_param, h_meas_param,t):
         z_meas = self.z_prev
         h_meas = self.h_prev
 
@@ -641,134 +671,233 @@ class Orchestrator:
             h_meas = h_meas_param
             self.h_prev = h_meas_param
         # Log measurements
-        if z_meas is None or h_meas is None:
-            # This happens only int the very first iteration
-            print("Previous measurements and current measurements are both None.")
-            return [0, 0, 0, 1, 0]
-        self.z_meas_points.append(z_meas)
-        self.h_meas_points.append(h_meas)
-        # Initialization based on the debuging mode
-        if self.status == "init":
-            self.init_orchestrator()
-       
-        
-        
-        # Emergency check (ACADOS failure or physical instability)
-        # The first part is needed because we would set always the landing parameters
-        if self.status!="emergency"  and (self.status !="debug" and (self.ocp_yoyo.acados_error_flag or self.check_emergency()) or self.emergency_flag):
-            self.status = "emergency"
-            self.local_time_begin = t
-            self.active_paradigm = self.landing
-            self.active_paradigm.T=6
-            self.active_paradigm.hover_height=self.x[2]
-            
 
         
+        if z_meas is not None and h_meas is not None:
+            self.z_meas_points.append(z_meas)
+            self.h_meas_points.append(h_meas)
+            self.timestamps.append(t)
+        return z_meas,h_meas
+    def _check_emergency(self,t,h_meas,z_meas):
+        if  self.status =="hover" and self.release_error_flag:
+            self._set_state(t,"emergency",self.landing)
+            self.active_paradigm.T = 10
+            # FEED_BACK
+            self.active_paradigm.hover_height = h_meas
+        if (self.status == "ocp_yoyo" or self.status == "debug") and  (
+            self.ocp_yoyo.acados_error_flag or self._check_emergency_by_state(h_meas,z_meas) or self.emergency_flag or self.release_error_flag):
+            self._set_state(t,"emergency",self.landing)
+            self.active_paradigm.T = 10
+            # FEED_BACK
+            self.active_paradigm.hover_height = h_meas
+    def _update_orchestrator_state_machine(self, t, z_meas, h_meas):
+        # Log collisions (separate from the transition chain, so it does not
+        # block the ocp_yoyo / emergency transitions below)
+        if self.filter is not None and (self.status == "debug" or self.status== "ocp_yoyo" or self.status == "emergency" or self.status == "hover_release"):
+            if self.filter.collision_event:
+
+                self.collisions.append(t)
 
         # TAKEOFF → HOVER
         if self.status == "takeoff":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
-            if self.sp[3]<1 and self.sp[3] > 0:  # segment finished
-                self.local_time_begin = t
-                self.status = "hover"
-                self.active_paradigm = self.hover
+
+            if self.sp[3] < 1 and self.sp[3] > 0:  # segment finished
+                self._set_state(t,"hover",self.hover)
+
 
         # HOVER → OCP YOYO
         # Start first OCP solve
         elif self.status == "hover":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
-            if (self.sp[3]<1 and self.sp[3] > 0) and self.start_flag:
-                self.sp = self.active_paradigm.evaluate(t - self.local_time_begin, 1)
-                self.local_time_begin = t
-                self.status = "ocp_yoyo"
-                self.active_paradigm = self.ocp_yoyo
-                
-                # TODO
-                self.x=np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
-                #THIS IS FOR ONLY THE OFFLINE DEUBG
-                self.x=x0_val
-                print(x0_val)
-                
-                self.ocp_yoyo.start_segment_solve(self.x)
-                self.actual_periods = self.ocp_yoyo.actual_periods
+            if h_meas-z_meas> 0.2:
+                print("Release error, the yoyo relleased to soon.")
+                self.release_error_flag=True
 
+            if (self.sp[3] < 1 and self.sp[3] > 0) and self.start_flag:
+                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                self.filter = EKF(
+                    params["r0"], params["alpha"], params["m"], params["J"],
+                    params["L"], self.dt, params["beta"], self.x[0:4]
+                )
+                self._set_state(t,"hover_release",self.hover)
+              
+                self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                
+                self.hover.T = 0.51
+                self.sp[-1] = 1
+                # The yoyo hangs at rest now; the EKF starts stepping only when
+                # the release is seen in the measurements (servo delay), the
+                # first OCP is solved from the EKF state after that
+                self.release_rest_offset = h_meas - z_meas
+                self.release_detected = False
+                self.release_ekf_steps = 0
+
+        elif self.status == "hover_release":
+            self.sp[-1] = 0
+
+            # Release detection: the string is longer than at rest
+            dz = (h_meas - z_meas) - self.release_rest_offset
+            if not self.release_detected and dz > self.release_dz:
+                self.release_detected = True
+                # Free fall from rest over dz: z_ddot = -g*m*r^2/(J+m*r^2)
+                theta = compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"])
+                r = params["r0"] + params["alpha"] * theta
+                a = grav * params["m"] * r**2 / (params["J"] + params["m"] * r**2)
+                theta_dot = -np.sqrt(2 * a * dz) / r
+                self.filter.x = np.array([theta, theta_dot, h_meas, 0.0])
+                self.x = np.array([theta, theta_dot, h_meas, 0.0, dt_min])
+                print(f"Release detected (dz={dz*1000:.1f} mm), EKF started with theta_dot={theta_dot:.1f}")
+
+            ekf_settled = self.release_detected and self.release_ekf_steps >= self.release_settle_ticks
+            timeout = self.sp[3] < 1 and self.sp[3] > 0
+            if ekf_settled or timeout:
+                if not self.release_detected:
+                    # Fallback (no release seen): start as before, from the
+                    # measurement; a stuck yoyo is caught by release_timer
+                    print("Release not detected before the timeout, starting from the measurement")
+                    self.x = np.array([compute_theta(z_meas,params["L"],h_meas,params["r0"],params["alpha"]),0,h_meas,0,dt_min])
+                    self.filter.x = self.x[0:4].copy()
+                    self.release_detected = True
+
+                if not self.debug_flag:
+                    self._set_state(t,"ocp_yoyo",self.ocp_yoyo)
+                    # First segment starts from the EKF state, t = 0 of its
+                    # plan is now, as for every later segment
+                    self.ocp_yoyo.start_segment_solve(self.x)
+                    self.actual_periods = self.ocp_yoyo.actual_periods
+
+                else:
+                    self._set_state(t,"debug",self.hover)
+             
+                   
+                    self.active_paradigm.T = 10
+
+                    
+        
         # OCP YOYO → next OCP or LANDING
         elif self.status == "ocp_yoyo":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
             self.actual_periods = self.ocp_yoyo.actual_periods
-
+            
             # Continue solving next OCP segment 
-            # TODO: This is not a good conditon in real flight.
-            # The output of EKF filter will decide when the
-            # nect cycle begins not the sp, it is need to be REVISITED
-            # (self.filter.toggle is False) is the indicator when the collision is happening
-            if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods < self.num_periods:
+            if self.filter.collision_event is True and self.actual_periods < self.num_periods:
                 self.local_time_begin = t
                 #EKF is used to feedback the controller
                 self.ocp_yoyo.start_segment_solve(self.x)
             
             # All OCP segments completed → landing
-            # TODO
-            # The problem is the same as in the previous if condition
-             # (self.filter.toggle is False) is the indicator when the collision is happening
-            if (self.sp[3]<1 and self.sp[3] > 0) and self.actual_periods == self.num_periods:
-                self.local_time_begin = t
-                self.status = "landing"
-                self.active_paradigm = self.landing
+          
+            if self.filter.collision_event is True  and self.actual_periods == self.num_periods:
+                self._set_state(t,"landing",self.landing)
                 self.active_paradigm.hover_height=self.x[2]
 
+
+        elif self.status =="debug":
+            if self.sp[3]<1 and self.sp[3] > 0:
+                self._set_state(t,"landing",self.landing)
+                self.active_paradigm.hover_height=self.x[2]
         # LANDING → DONE
         elif self.status == "landing":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
-            if (self.sp[3]<1 and self.sp[3] > 0):
+            if self.sp[3]<1 and self.sp[3] > 0:
                 self.status = "done"
-               
+                print(f"status : {self.status}")
 
         # We are doing an emergency landing if
         # the SPACE is pressed or the emergency conditions are met
         elif self.status =="emergency":
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
-            if(self.sp[3] < 1 and self.sp[3] > 0):
+            
+            if self.sp[3] < 1 and self.sp[3] > 0:
                 self.status = "done"
-              
-                
+                print(f"status : {self.status}")
+
         # DONE → idle setpoint
         elif self.status == "done":
-            self.sp = [0, 0, 0, 1, 0]
-
-        # DEBUG → sinusoid
-        elif self.status == "debug":
-            self.active_paradigm = self.sinusoidal
-            self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
-            if (self.sp[3]<1 and self.sp[3] > 0):
-                self.status = "done"
+            self.sp = [0, 0, 0, 0, 0]
 
 
+        # Yoyo, detach system checks
 
-        # Log setpoint and EKF output
-        self.setpoints.append(self.sp)
-        if self.status=="ocp_yoyo":
+        if self.status == "ocp_yoyo" or self.status =="debug":
+            if h_meas-z_meas>params["L"]+0.1:
+                print("The yoyo detach from the drone")
+                self.emergency_flag=True
+            if h_meas-z_meas< 0.2:
+                self.release_timer+=1
+            elif h_meas-z_meas> 0.2:
+                self.release_timer=0
+            if self.release_timer>15:
+                print("Release error, the yoyo did not released.")
+                self.release_error_flag=True
             self.ocp_h_meas_points.append(h_meas)
             self.ocp_z_meas_points.append(z_meas)
             self.ocp_h_ddot_points.append(self.sp[2])
+            self.ocp_setpoints.append(list(self.sp))
             self.ocp_filter_outputs.append(self.x[0:4])
+            self.ocp_ctrl_states.append(self._update_controller_state(t))
             self.ocp_timestamps.append(t)
+    def _update_controller_state(self,t):
+        """
+        State the controller plans with: [theta, theta_dot] starts from the
+        x0 of the current OCP segment and is propagated open loop with the
+        commanded h_ddot, [h, h_dot] are the setpoints.
+        """
+        if self.x_ctrl is None or self.ocp_yoyo.request_id != self.ctrl_request_id:
+            # New segment: reset to the x0 sent to the OCP (EKF state in debug mode)
+            x0 = self.ocp_yoyo.x0 if self.ocp_yoyo.x0 is not None else self.x
+            self.x_ctrl = np.array(x0[0:2], dtype=float)
+            self.ctrl_request_id = self.ocp_yoyo.request_id
+        else:
+            self.x_ctrl = rk4_step_theta_np(self.x_ctrl, self.h_ddot_ctrl_prev, t - self.t_ctrl_prev)
+        self.t_ctrl_prev = t
+        self.h_ddot_ctrl_prev = self.sp[2]
+        return [self.x_ctrl[0], self.x_ctrl[1], self.sp[0], self.sp[1]]
 
+    def _set_state(self,t,status,paradigm):
+        self.local_time_begin = t
+        self.status = status
+        self.active_paradigm = paradigm
+        print(f"Status changed: {self.status}")
+
+    def _update_state_by_EKF(self,t, z_meas, h_meas):
+        x_est = self.filter.step(z_meas,h_meas,self.sp[2])
+        self.filter_outputs.append(x_est)
+        self.filter_timestamps.append(t)
+        self.x = np.concatenate([x_est.copy().flatten(),[dt_min]])
+
+    def evaluate(self, t, z_meas_param, h_meas_param):
        
-        # TODO
-        # Ofc the real feedback  is the output of the EKF
-        self.filter_outputs.append(self.x[0:4])
-        self.timestamps.append(t)
-        print(f"Time:{t:.4f}, Status:{self.status}, sp:{self.sp}")
-        self.x = np.concatenate([np.array(self.filter.step(z_meas, h_meas, self.sp[2])).flatten(),         
-                                                    [dt_min]])
-         
-        self.x=x0_val
-        
+        """
+        Main orchestrator loop executed every control cycle.
+        Steps:
+            1. Log measurements
+            2. Initialize if needed
+            3. Check emergency conditions
+            4. Evaluate active trajectory 
+            5. Run state transitions
+            6. Run EKF update
+            7. Return current setpoint
+        """ 
+    
+
+        [z_meas,h_meas]=self._log_measurements(z_meas_param,h_meas_param,t)
+        if z_meas is None or h_meas is None:
+            return [0, 0, 0, 1, 0]
+        if self.status == "init":
+            self._init_orchestrator(t)
+        self._check_emergency(t,h_meas,z_meas)
+       
+        self.sp = self.active_paradigm.evaluate(t - self.local_time_begin)
+        # Log setpoint and EKF output
+        self.setpoints.append(self.sp)
+       
+        self._update_orchestrator_state_machine(t, z_meas, h_meas)
+        if self.status =="debug" or self.status =="ocp_yoyo":
+            self._update_state_by_EKF(t,z_meas, h_meas)
+        elif self.status == "hover_release" and self.release_detected:
+            self._update_state_by_EKF(t,z_meas, h_meas)
+            self.release_ekf_steps += 1
         
         return self.sp
 
-    def plot_setpints(self):
+    def plot_setpoints(self):
         # Plot streamed setpoints (h, h_dot, h_ddot)
         setpoints = np.array(self.setpoints)
         fig, axs = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
@@ -794,79 +923,125 @@ class Orchestrator:
         filter_outputs = np.array(self.filter_outputs)
         fig, axs = plt.subplots(4, 1, figsize=(10, 8), sharex=True)
 
-        axs[0].plot(self.timestamps, filter_outputs[:,0], color="tab:blue")
+        axs[0].plot(self.filter_timestamps, filter_outputs[:,0], color="tab:blue")
         axs[0].set_ylabel("theta [rad]")
         axs[0].grid(True)
 
-        axs[1].plot(self.timestamps, filter_outputs[:,1], color="tab:orange")
+        axs[1].plot(self.filter_timestamps, filter_outputs[:,1], color="tab:orange")
         axs[1].set_ylabel("theta_dot [rad/s]")
         axs[1].grid(True)
 
-        axs[2].plot(self.timestamps, filter_outputs[:,2], color="tab:green")
+        axs[2].plot(self.filter_timestamps, filter_outputs[:,2], color="tab:green")
         axs[2].set_ylabel("h [m]")
         axs[2].grid(True)
 
-        axs[3].plot(self.timestamps, filter_outputs[:,3], color="tab:green")
+        axs[3].plot(self.filter_timestamps, filter_outputs[:,3], color="tab:green")
         axs[3].set_ylabel("h_dot [m/s]")
         axs[3].set_xlabel("time [s]")
         axs[3].grid(True)
-
+        for collision_time in self.collisions:
+            for ax in axs:
+                ax.axvline(
+                    collision_time,
+                    color="red",
+                    alpha=0.5,
+                    linestyle="--"
+                )
         plt.suptitle("Filter outputs")
         plt.show()
 
-    def plot_filter_error(self):
-        # Plot EKF estimation errors for h and z
-        z_meas_points = np.array(self.z_meas_points)
-        h_meas_points = np.array(self.h_meas_points)
-        filter_outputs = np.array(self.filter_outputs)
+    def plot_z_meas_vs_z_pred(self):
+        filter_outputs = np.asarray(self.ocp_filter_outputs)
 
-        fig, axs = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
+        # filter_outputs shape expected: (N, 4)
+        # x = [theta, theta_dot, h, h_dot]
+        theta = filter_outputs[:, 0]
+        h = filter_outputs[:, 2]
 
-        axs[0].plot(self.timestamps,
-                    h_meas_points - filter_outputs[:,2],
-                    color="tab:blue")
-        axs[0].set_ylabel("h error [m]")
+        # Predicted yoyo height from observation equation
+        z_pred = (
+            h
+            - params["L"]
+            + params["r0"] * theta
+            + 0.5 * params["alpha"] * theta**2
+        )
+
+        # Real measured yoyo height
+        z_meas = np.asarray(self.ocp_z_meas_points)
+
+        # Timestamps
+        t = np.asarray(self.ocp_timestamps)
+
+        # Make sure lengths match
+        n = min(len(t), len(z_meas), len(z_pred))
+
+        t = t[:n]
+        z_meas = z_meas[:n]
+        z_pred = z_pred[:n]
+
+        fig, axs = plt.subplots(
+            2,
+            1,
+            figsize=(10, 8),
+            sharex=True
+        )
+
+        # 1. Measured vs predicted yoyo height
+        axs[0].plot(
+            t,
+            z_meas,
+            label="Measured z",
+            color="tab:blue"
+        )
+
+        axs[0].plot(
+            t,
+            z_pred,
+            label="Predicted z",
+            color="tab:orange",
+            linestyle="--"
+        )
+
+        axs[0].set_ylabel("Yoyo height z [m]")
+        axs[0].set_title("Measured vs predicted yoyo height")
+        axs[0].legend()
         axs[0].grid(True)
 
-        axs[1].plot(self.timestamps,
-                    z_meas_points - g(filter_outputs,
-                                      params["L"], params["r0"], params["alpha"])[0],
-                    color="tab:orange")
-        axs[1].set_ylabel("z error [m]")
-        axs[1].set_xlabel("time [s]")
+        # 2. Prediction error
+        z_error = z_meas - z_pred
+
+        axs[1].plot(
+            t,
+            z_error,
+            color="tab:red",
+            label="z_meas - z_pred"
+        )
+
+        axs[1].axhline(
+            0,
+            color="black",
+            linestyle="--",
+            alpha=0.5
+        )
+
+        axs[1].set_ylabel("Error [m]")
+        axs[1].set_xlabel("Time [s]")
+        axs[1].set_title("Prediction error")
+        axs[1].legend()
         axs[1].grid(True)
 
-        plt.suptitle("EKF estimation errors")
-        plt.show()
-    def plot_h_meas_vs_setpoint_vs_h_filter(self):
-        # Convert logs to arrays
-        h_meas_points = np.array(self.h_meas_points)
-        setpoints = np.array(self.setpoints)          # convert list → array
-        filter_outputs = np.array(self.filter_outputs)
+        # Plot collisions
+        
+        for collision_time in self.collisions:
+            for ax in axs:
+                ax.axvline(
+                    collision_time,
+                    color="red",
+                    alpha=0.2,
+                    linestyle="--"
+                )
 
-        # Extract h_setpoint and h_EKF
-        h_setpoints = setpoints[:, 0]                 # h reference
-        h_EKF = filter_outputs[:, 2]                  # EKF estimated h
-
-        fig, axs = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
-
-        # Plot measured h minus setpoint h
-        axs[0].plot(self.timestamps,
-                    h_meas_points - h_setpoints,
-                    color="tab:blue")
-        axs[0].set_ylabel("h_meas - h_setpoint [m]")
-        axs[0].set_xlabel("time [s]")
-        axs[0].grid(True)
-
-        # Plot measured h minus EKF h
-        axs[1].plot(self.timestamps,
-                    h_meas_points - h_EKF,
-                    color="tab:orange")
-        axs[1].set_ylabel("h_meas - h_EKF [m]")
-        axs[1].set_xlabel("time [s]")
-        axs[1].grid(True)
-
-        plt.suptitle("Difference between measured h, EKF h, and setpoint h")
+        plt.tight_layout()
         plt.show()
     def plot_for_filter_calibration(self):
         h_meas_points = np.array(self.h_meas_points)
@@ -920,15 +1095,24 @@ class Orchestrator:
         save_dir = "measurements/real_flights/ocp/"
         os.makedirs(save_dir, exist_ok=True)
 
-        h_meas_points = np.array(self.ocp_h_meas_points)
-        z_meas_points = np.array(self.ocp_z_meas_points)
-        states = np.array(self.ocp_filter_outputs)
-        h_ddot = np.array(self.ocp_h_ddot_points)
-        np.savetxt(os.path.join(save_dir, "z_meas.csv"), z_meas_points, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "h_meas.csv"), h_meas_points, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "times.csv"), self.timestamps, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "h_ddot.csv"), h_ddot, delimiter=",")
-        np.savetxt(os.path.join(save_dir, "states.csv"), states, delimiter=",")
+        ocp_h_meas_points = np.array(self.ocp_h_meas_points)
+        ocp_z_meas_points = np.array(self.ocp_z_meas_points)
+        ocp_states = np.array(self.ocp_filter_outputs)
+        ocp_ctrl_states = np.array(self.ocp_ctrl_states)
+        ocp_h_ddot = np.array(self.ocp_h_ddot_points)
+        np.savetxt(os.path.join(save_dir, "z_meas.csv"), ocp_z_meas_points, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "h_meas.csv"), ocp_h_meas_points, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "times.csv"), self.ocp_timestamps, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "h_ddot.csv"), ocp_h_ddot, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "states.csv"), ocp_states, delimiter=",")
+        np.savetxt(os.path.join(save_dir, "ctrl_states.csv"), ocp_ctrl_states, delimiter=",")
+    def save_setpoints(self):
+        save_dir = "measurements/real_flights/ocp/"
+        os.makedirs(save_dir, exist_ok=True)
+        # Logged together with the other OCP data, so the rows match times.csv
+        ocp_setpoints = np.array(self.ocp_setpoints)
+        np.savetxt(os.path.join(save_dir, "setpoints.csv"), ocp_setpoints, delimiter=",")
+
 
     def plot_ocp_data(self):
         """Plot OCP measurements, control input and EKF states."""
@@ -936,55 +1120,41 @@ class Orchestrator:
         h_meas_points = np.array(self.ocp_h_meas_points)
         z_meas_points = np.array(self.ocp_z_meas_points)
         h_ddot = np.array(self.ocp_h_ddot_points)
-        filter_outputs = np.array(self.ocp_filter_outputs)
 
         # -----------------------------
         # Figure 1: Measurements
         # -----------------------------
         fig1, axs = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
 
-        axs[0].plot(self.ocp_timestamps, h_meas_points, color="tab:blue")
+        axs[0].plot(self.ocp_timestamps, h_meas_points)
         axs[0].set_ylabel("h_meas [m]")
         axs[0].grid(True)
 
-        axs[1].plot(self.ocp_timestamps, z_meas_points, color="tab:orange")
+        axs[1].plot(self.ocp_timestamps, z_meas_points)
         axs[1].set_ylabel("z_meas [m]")
         axs[1].grid(True)
 
-        axs[2].plot(self.ocp_timestamps, h_ddot, color="tab:green")
+        axs[2].plot(self.ocp_timestamps, h_ddot)
         axs[2].set_ylabel("h_ddot [m/s²]")
         axs[2].set_xlabel("time [s]")
         axs[2].grid(True)
 
+
+        
+
+        # -----------------------------
+        # Collision times
+        # -----------------------------
+        for collision_time in self.collisions:
+            for ax in axs:
+                ax.axvline(
+                    collision_time,
+                    color="red",
+                    alpha=0.5,
+                    linestyle="--"
+                )
+
         fig1.suptitle("OCP measurements")
         fig1.tight_layout()
 
-        # -----------------------------
-        # Figure 2: EKF states
-        # -----------------------------
-        fig2, axs = plt.subplots(4, 1, figsize=(10, 10), sharex=True)
-
-        axs[0].plot(self.ocp_timestamps, filter_outputs[:, 0], color="tab:red")
-        axs[0].set_ylabel("theta [rad]")
-        axs[0].grid(True)
-
-        axs[1].plot(self.ocp_timestamps, filter_outputs[:, 1], color="tab:purple")
-        axs[1].set_ylabel("theta_dot [rad/s]")
-        axs[1].grid(True)
-
-        axs[2].plot(self.ocp_timestamps, filter_outputs[:, 2], color="tab:brown")
-        axs[2].set_ylabel("h [m]")
-        axs[2].grid(True)
-
-        axs[3].plot(self.ocp_timestamps, filter_outputs[:, 3], color="tab:pink")
-        axs[3].set_ylabel("h_dot [m/s]")
-        axs[3].set_xlabel("time [s]")
-        axs[3].grid(True)
-
-        fig2.suptitle("OCP filter outputs")
-        fig2.tight_layout()
-
-        plt.show()
-
-
-
+        self.plot_filter_outputs()
