@@ -74,7 +74,7 @@ class Controller_Acados(Controller):
         f_expl = (
             (1 - activation) * dt_old * ca.vertcat(
                 theta_dot,
-                -m * (r0 + alpha * theta) * (g + u_old)
+                -m * (r0 + alpha * theta) * (g + u_old + alpha * theta_dot**2)
                 / (J + m * (r0 + alpha * theta) ** 2),
                 h_dot,
                 u_old,
@@ -82,7 +82,7 @@ class Controller_Acados(Controller):
             )
             + activation * dt * ca.vertcat(
                 theta_dot,
-                -m * (r0 + alpha * theta) * (g + h_ddot)
+                -m * (r0 + alpha * theta) * (g + h_ddot + alpha * theta_dot**2)
                 / (J + m * (r0 + alpha * theta) ** 2),
                 h_dot,
                 h_ddot,
@@ -118,6 +118,8 @@ class Controller_Acados(Controller):
         ocp.solver_options.tf = N
 
         # --- Cost matrices ---
+        # TEST NEEDED 
+        # Q_mat[1] was cahnged from 0.06 to 0.02 then to 0.03
         Q_mat = 100 * np.diag([1, 0.01, 10, 1, 0])   # Terminal state cost
         R_mat = np.diag([1])                       # Control effort cost
 
