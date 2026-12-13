@@ -14,6 +14,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.append(PROJECT_ROOT)
 
 from trajectory_optimization.controller_Acados import Controller_Acados
+from trajectory_optimization.controller_Acados_ShrinkingHorizon import Controller_Acados_ShrinkingHorizon
 from identification.dynamics import g,compute_theta
 from utils.parameters import N ,params,dt_min,h_max,h_min,grav
 from state_estimation.kalman_filter import EKF
@@ -27,7 +28,7 @@ def rk4_step_theta_np(x, u, dt):
     def f(x):
         r = params["r0"] + params["alpha"] * x[0]
         I = params["J"] + params["m"] * r**2
-        return np.array([x[1], -params["m"] * r * (grav + u) / I])
+        return np.array([x[1], -params["m"] * r * (grav + u + params["alpha"] * x[1]**2) / I])
     k1 = f(x)
     k2 = f(x + dt/2 * k1)
     k3 = f(x + dt/2 * k2)
@@ -708,7 +709,7 @@ class Orchestrator:
         # HOVER → OCP YOYO
         # Start first OCP solve
         elif self.status == "hover":
-            if h_meas-z_meas> 0.2:
+            if h_meas-z_meas> 0.25:
                 print("Release error, the yoyo relleased to soon.")
                 self.release_error_flag=True
 
@@ -1158,3 +1159,330 @@ class Orchestrator:
         fig1.tight_layout()
 
         self.plot_filter_outputs()
+
+
+def solver_worker_loop_shrinking_horizon(request_q, output_q):
+    # Persistent background process of the shrinking-horizon controller, same
+    # role as solver_worker_loop. t_offset of a request is None at an impact,
+    # at a re-plan it is the time elapsed in the running plan.
+
+    try:
+        controller = Controller_Acados_ShrinkingHorizon(None, N, params)
+    except Exception as e:
+        output_q.put({"ready": False, "error": str(e)})
+        return
+    output_q.put({"ready": True})
+
+    while True:
+        request = request_q.get()
+        if request is None:             # shutdown request
+            break
+        request_id, x0, t_offset = request
+
+        try:
+            plan = controller.solve_from(x0, t_offset)
+            output_q.put({
+                "id": request_id,
+                "pos": plan["pos"],
+                "vel": plan["vel"],
+                "acc": plan["acc"],
+                "solve_time": plan["solve_time"],
+                # What the next impact solve assumes the drone flies until it
+                # is ready (only the impact solves change it)
+                "u_hold": np.array(controller.u_old_param, dtype=float),
+                "dt_hold": float(controller.dt_old_param),
+                "emergency": False,
+            })
+
+        except Exception as e:
+            print(f"[{ts()}] SHRINKING HORIZON WORKER SOLVE FAILED: {e}")
+            output_q.put({
+                "id": request_id,
+                "emergency": True,
+                "error": str(e),
+            })
+
+
+class OCPYoyoTrajectoryShrinkingHorizon(OCPYoyoTrajectory):
+    """
+    Shrinking-horizon trajectory segments.
+
+    At an impact the plan until the next impact is solved as by
+    OCPYoyoTrajectory: while it is being solved the drone flies the previous
+    control (u_hold on a dt_hold grid), which the OCP models as its hold phase.
+
+    Then every replan_period the OCP is solved again from the current state
+    with the fast solver and without hold phase: the drone keeps flying the
+    running plan until the solution arrives, and the new plan is entered at
+    the elapsed time (its part that belongs to the solve time is skipped).
+    """
+
+    def __init__(self, num_periods, replan_period=0.1, min_remaining_time=0.2):
+        # OCPYoyoTrajectory.__init__ is not called: it would start the
+        # event-based worker
+        self.num_periods = num_periods
+        self.actual_periods = 0
+        self.x0 = None
+        self.acados_error_flag = False
+
+        self.pos_ref = None
+        self.vel_ref = None
+        self.acc_ref = None
+        self.T = 0.0
+
+        self.replan_period = replan_period
+        self.min_remaining_time = min_remaining_time
+        self.plan_t0 = 0.0                  # segment time where the running plan starts
+        self.request_t0 = 0.0               # segment time of the latest request
+        self.request_is_replan = False
+        self.has_plan = False               # False until the plan of the impact arrives
+        self.next_replan = replan_period    # next re-plan time on the segment clock
+
+        # Control the next impact solve assumes before its solution is ready
+        self.max_computing_time = params["max_computing_time"]
+        self.u_hold = None
+        self.dt_hold = None
+        self.T_hold_ocp = 0.0
+
+        # Logs. time_offset is the segment start, set by the orchestrator
+        self.time_offset = 0.0
+        self.switch_log = []                # [t, is_replan, delay, jump_h, jump_h_dot, T]
+        self.failed_replans = 0
+
+        self.request_q = Queue()
+        self.output_q = Queue()
+        self.request_id = 0
+        self.pending = False
+
+        self.worker = Process(
+            target=solver_worker_loop_shrinking_horizon,
+            args=(self.request_q, self.output_q),
+            daemon=True
+        )
+        self.worker.start()
+
+        msg = self.output_q.get()
+        if not msg["ready"]:
+            raise RuntimeError(f"ACADOS worker could not start: {msg['error']}")
+
+
+    def _send_request(self, x0, t, t_offset):
+        self.x0 = x0
+        self.request_t0 = t
+        self.request_is_replan = t_offset is not None
+        self.request_id += 1
+        self.request_q.put((self.request_id, x0, t_offset))
+        self.pending = True
+
+
+    def start_segment_solve(self, x0):
+        """
+        Solve the plan of a new segment (non-blocking). Until it arrives the
+        drone flies the hold phase of the OCP (the first segment has none, the
+        drone keeps its velocity).
+        """
+        if self.u_hold is None:
+            self._set_coast_hold(x0)
+            self.T_hold_ocp = 0.0
+        else:
+            self._set_previous_control_hold(x0)
+        self.plan_t0 = 0.0
+        self.has_plan = False
+        self.next_replan = self.replan_period
+
+        print(f"[{ts()}] STARTING SHRINKING HORIZON SEGMENT (x0={x0})")
+        self._send_request(x0, 0.0, None)
+        self.actual_periods += 1
+
+
+    def _set_coast_hold(self, x0):
+        h0, v0 = float(x0[2]), float(x0[3])
+        self.pos_ref = lambda t: h0 + v0 * t
+        self.vel_ref = lambda t: v0
+        self.acc_ref = lambda t: 0.0
+        self.T = 1.0
+
+
+    def request_replan(self, t, x0):
+        """
+        Solve again from x0 at segment time t, if it is time for it.
+        Returns True when a request was sent.
+        """
+        if self.pending or not self.has_plan or t < self.next_replan:
+            return False
+
+        while self.next_replan <= t:
+            self.next_replan += self.replan_period
+
+        t_offset = t - self.plan_t0
+        if self.T - t_offset <= self.min_remaining_time:
+            return False
+
+        self._send_request(x0, t, t_offset)
+        return True
+
+
+    def _poll_worker_result(self, t):
+
+        if not self.pending:
+            return
+
+        try:
+            msg = self.output_q.get_nowait()
+        except queue.Empty:
+            return
+
+        # Any ACADOS error is an emergency: impact solve or re-plan (RTI), and
+        # also when it belongs to an older request that was superseded
+        if msg["emergency"]:
+            if msg["id"] == self.request_id:
+                self.pending = False
+                if self.request_is_replan:
+                    self.failed_replans += 1
+            self.acados_error_flag = True
+            print(f"[{ts()}] ACADOS ERROR → EMERGENCY: {msg['error']}")
+            return
+
+        # Result of an older request that was superseded → ignore it
+        if msg["id"] != self.request_id:
+            return
+
+        self.pending = False
+        is_replan = self.request_is_replan
+
+        if not is_replan:
+            if t > self.T_hold_ocp > 0:
+                print(f"[{ts()}] WARNING: solution arrived at t={t:.3f}s, "
+                      f"after the OCP's hold phase ({self.T_hold_ocp:.3f}s)")
+            self.u_hold = msg["u_hold"]
+            self.dt_hold = msg["dt_hold"]
+
+        t_old = min(t - self.plan_t0, self.T)
+        pos_old = float(self.pos_ref(t_old))
+        vel_old = float(self.vel_ref(t_old))
+        T_old = self.T
+
+        if self._update_splines(msg["pos"], msg["vel"], msg["acc"]) is False:
+            self.T = T_old
+            self.acados_error_flag = True
+            return
+
+        self.plan_t0 = self.request_t0
+        self.has_plan = True
+
+        t_new = min(t - self.plan_t0, self.T)
+        self.switch_log.append([
+            self.time_offset + t,
+            float(is_replan),
+            t - self.request_t0,
+            float(self.pos_ref(t_new)) - pos_old,
+            float(self.vel_ref(t_new)) - vel_old,
+            self.T,
+        ])
+
+
+    def evaluate(self, t):
+        """
+        Evaluate the running plan at segment time t.
+        """
+
+        self._poll_worker_result(t)
+
+        t_plan = t - self.plan_t0
+        t_ref = min(t_plan, self.T)
+
+        pos = float(self.pos_ref(t_ref))
+        vel = float(self.vel_ref(t_ref))
+        acc = float(self.acc_ref(t_ref))
+
+        status = 1.0 if t_plan < self.T else 0.8
+        return [pos, vel, acc, status, 0]
+
+
+class OrchestratorShrinkingHorizon(Orchestrator):
+    """
+    Same state machine as Orchestrator, with the shrinking-horizon trajectory
+    in the OCP YOYO phase: the impacts start a new segment as before, and
+    every replan_period the running plan is solved again.
+    """
+
+    def __init__(self, takeoff_duration, hover_duration, landing_duration,
+        hover_height, num_periods, streaming_dt=0.02, debug_flag=True,
+        replan_period=0.1, min_remaining_time=0.2):
+        super().__init__(takeoff_duration, hover_duration, landing_duration,
+            hover_height, num_periods, streaming_dt, debug_flag)
+
+        # Orchestrator always starts the event-based worker, replace it
+        self.ocp_yoyo.close()
+        self.ocp_yoyo = OCPYoyoTrajectoryShrinkingHorizon(
+            num_periods, replan_period, min_remaining_time
+        )
+        self.replan_times = []
+
+    def evaluate(self, t, z_meas_param, h_meas_param):
+        self.ocp_yoyo.time_offset = self.local_time_begin
+        sp = super().evaluate(t, z_meas_param, h_meas_param)
+
+        # After an impact the next tick starts a new segment instead
+        if self.status == "ocp_yoyo" and not self.filter.collision_event:
+            # Full fresh EKF state: the plan restarts from the real drone
+            # height too, so the tracking error appears as a setpoint step
+            # at the plan switch (logged in switch_log)
+            if self.ocp_yoyo.request_replan(t - self.local_time_begin, self.x.copy()):
+                self.replan_times.append(t)
+
+        return sp
+
+    def _update_controller_state(self, t):
+        """
+        State the controller plans with: all four states start from the x0 of
+        the latest solve request and are propagated open loop with the
+        commanded h_ddot, so h, h_dot are compared with the EKF the same way
+        as theta, theta_dot (Orchestrator logs the setpoints for them).
+        """
+        if self.x_ctrl is None or self.ocp_yoyo.request_id != self.ctrl_request_id:
+            x0 = self.ocp_yoyo.x0 if self.ocp_yoyo.x0 is not None else self.x
+            self.x_ctrl = np.array(x0[0:4], dtype=float)
+            self.ctrl_request_id = self.ocp_yoyo.request_id
+        else:
+            dt = t - self.t_ctrl_prev
+            u = self.h_ddot_ctrl_prev
+            theta, theta_dot = rk4_step_theta_np(self.x_ctrl[0:2], u, dt)
+            h, h_dot = self.x_ctrl[2:4]
+            self.x_ctrl = np.array([theta, theta_dot,
+                                    h + h_dot * dt + 0.5 * u * dt**2, h_dot + u * dt])
+        self.t_ctrl_prev = t
+        self.h_ddot_ctrl_prev = self.sp[2]
+        return list(self.x_ctrl)
+
+    def plot_shrinking_horizon(self):
+        # Streamed OCP setpoints, red dashed: impacts, grey dotted: re-plans
+        setpoints = np.array(self.ocp_setpoints)
+        fig, axs = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
+
+        axs[0].plot(self.ocp_timestamps, setpoints[:,0], color="tab:blue")
+        axs[0].set_ylabel("h [m]")
+
+        axs[1].plot(self.ocp_timestamps, setpoints[:,1], color="tab:orange")
+        axs[1].set_ylabel("h_dot [m/s]")
+
+        axs[2].plot(self.ocp_timestamps, setpoints[:,2], color="tab:green")
+        axs[2].set_ylabel("h_ddot [m/s²]")
+        axs[2].set_xlabel("time [s]")
+
+        for ax in axs:
+            for collision_time in self.collisions:
+                ax.axvline(collision_time, color="red", alpha=0.5, linestyle="--")
+            for replan_time in self.replan_times:
+                ax.axvline(replan_time, color="grey", alpha=0.6, linestyle=":")
+            ax.grid(True)
+
+        plt.suptitle("Shrinking horizon setpoints")
+        plt.show()
+
+    def save_shrinking_horizon(self):
+        save_dir = "measurements/real_flights/ocp/"
+        os.makedirs(save_dir, exist_ok=True)
+        # Columns: t, is_replan, delay, jump_h, jump_h_dot, T
+        np.savetxt(os.path.join(save_dir, "replans.csv"),
+                   np.array(self.ocp_yoyo.switch_log), delimiter=",")
