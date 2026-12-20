@@ -77,7 +77,7 @@ class Controller_PD:
         self.h_rise = kappa * phi ** 2 * Theta_star / self.gamma
         self.h_dot_impact = kappa * g * phi * np.sqrt(2 * Theta_star / (self.gamma * g))
 
-    def summary(self):
+    def summary(self, theta_max=theta_max):
         print("\n--- PD (switching) controller design ---")
         print(f"kappa = {self.kappa:.3f}  (stable for kappa > {self.kappa_s:.3f}, "
               f"kappa*g = {self.kappa * g:.2f} m/s^2, U_max = {U_max})")

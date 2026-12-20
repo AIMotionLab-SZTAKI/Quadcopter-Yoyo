@@ -1,3 +1,4 @@
+import copy
 import os
 
 from acados_template import AcadosOcpSolver
@@ -6,7 +7,6 @@ from trajectory_optimization.controller_Acados import Controller_Acados
 from utils.parameters import *
 from utils.support import (
     get_x_u_traj,
-    get_hddot_opt_from_simU_and_simP,
     interpolation,
     ocp_node_dts,
     rk4_step_CasADi,
@@ -25,50 +25,72 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
     """
     Shrinking-horizon version of Controller_Acados.
 
-    At every impact the plan until the next impact is solved exactly as by
-    Controller_Acados.solve(): same solver, same warm start, and the same
-    computation delay model (the first max_computing_time of the plan flies
-    the previous plan's control).
+    Impact: the OCP is solved with N nodes exactly as by Controller_Acados.
+    In the first period there is no previous solution, so no computational
+    delay. Later the inputs of the first max_computing_time are fixed to the
+    solution of the previous impact (u_old_param, dt_old_param). The re-plans
+    do not change these.
 
-    Then every replan_period the OCP is solved again from the current state
-    with a second, fast solver (SQP_RTI: one QP per iteration) and without
-    hold phase. N stays fixed and dt stays free, so the horizon N*dt shrinks
-    towards the impact and the impact time is optimized again by every solve.
+    Re-plan: the same OCP (same cost, constraints and free dt) from the
+    current state, without computational delay, with a few SQP_RTI
+    iterations. As many nodes are left out as the elapsed time of the
+    running plan touches, so the node density stays nearly constant until
+    the impact. The elapsed time is not a whole number of nodes in general,
+    so the warm start is the running plan interpolated in time from the
+    elapsed time on. The impact time is optimized again by every solve.
     """
 
-    def __init__(self, x0_val, N, params, scale_stage_cost=True,
-                 replan_nlp_solver_type="SQP_RTI", rti_iterations=1):
+    def __init__(self, x0_val, N, params, W_e=None, rti_iterations=2):
         """
         Args:
             x0_val: Initial state and parameter values
-            N: Prediction horizon length
+            N: Number of nodes at the impacts
             params: System parameters
-            scale_stage_cost: Scale the stage cost with T_rem / T_cycle at the
-                re-plans. The cost sum(u^2) is not weighted with dt, so without
-                this the same N nodes on a shorter horizon weigh the control
-                effort more against the terminal cost.
-            replan_nlp_solver_type: NLP solver of the re-plans, "SQP_RTI"
-                (fast) or "SQP" (converged, max. 100 iterations)
-            rti_iterations: SQP_RTI iterations (QP solves) per re-plan
+            W_e: Terminal weight of all solvers (5x5), None keeps the one of
+                Controller_Acados.formulate_ocp
+            rti_iterations: SQP_RTI iterations (QP solves) per re-plan. With
+                only one, a few percent of the simulations with model mismatch
+                stopped: one QP does not always follow the change of dt
         """
         super().__init__(x0_val, N, params)
-        self.scale_stage_cost = scale_stage_cost
-        self.replan_nlp_solver_type = replan_nlp_solver_type
         self.rti_iterations = rti_iterations
-        self.replan_solver = self._build_replan_solver()
-        self.plan = None         # Latest solved plan
-        self.cycle_plan = None   # Latest plan solved at an impact
+        if W_e is not None:
+            self.ocp_solver.cost_set(N, "W", W_e)
+        # Number of nodes -> solver. All are created here, none during a flight
+        self._solvers = self._build_replan_solvers(W_e)
+        self.plan = None        # Latest solved plan
+        self.n_hold = 0         # Nodes of the hold phase of the latest impact solve
 
-    def _build_replan_solver(self):
+    # ------------------------------------------------------------
+    # Solvers
+    # ------------------------------------------------------------
+    def _build_replan_solvers(self, W_e):
         # Same OCP, its own name and code directory, so the solver of the
-        # impacts is not overwritten
-        suffix = "rti" if self.replan_nlp_solver_type == "SQP_RTI" else "replan"
+        # impacts is not overwritten. The code is generated and compiled once,
+        # the shorter horizons use it with fewer nodes
         ocp = self.formulate_ocp()
-        ocp.model.name = f"yoyo_model_{suffix}"
-        ocp.solver_options.nlp_solver_type = self.replan_nlp_solver_type
+        ocp.model.name = "yoyo_model_replan"
+        # dt is bounded at the first node too (needed when only one node is left).
+        # Do not mark the other four as equalities (idxbxe_0): with that HPIPM
+        # fails on some feasible QPs (status 4)
+        ocp.constraints.idxbx_0 = np.arange(5)
+        ocp.constraints.lbx_0 = np.append(x0_val[:4], dt_min)
+        ocp.constraints.ubx_0 = np.append(x0_val[:4], dt_max)
+        if W_e is not None:
+            ocp.cost.W_e = np.asarray(W_e, dtype=float)
+        ocp.solver_options.nlp_solver_type = "SQP_RTI"
         ocp.solver_options.nlp_solver_max_iter = 100
-        ocp.code_gen_options.code_export_directory = os.path.join("c_generated_code", suffix)
-        return AcadosOcpSolver(ocp, verbose=False)
+        ocp.code_gen_options.code_export_directory = os.path.abspath(
+            os.path.join("c_generated_code", "replan"))
+        json_file = os.path.abspath("yoyo_model_replan_ocp.json")
+
+        AcadosOcpSolver(ocp, json_file=json_file, verbose=False)
+        solvers = {}
+        for n in range(1, self.N):
+            solvers[n] = AcadosOcpSolver(copy.deepcopy(ocp), json_file=json_file,
+                                         generate=False, build=False, verbose=False)
+            solvers[n].set_new_time_steps(np.ones(n))   # the model is already scaled with dt
+        return solvers
 
     def reset(self, x0):
         """
@@ -76,35 +98,12 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
         """
         super().reset(x0)
         self.ocp_solver.reset()
-        self.replan_solver.reset()
         self.plan = None
-        self.cycle_plan = None
+        self.n_hold = 0
 
-    def _set_initial_guess(self, solver, X, U):
-        for i in range(self.N):
-            solver.set(i, "x", X[i])
-            solver.set(i, "u", np.array([U[i]]))
-        solver.set(self.N, "x", X[self.N])
-
-    def _warm_start_replan(self, x0, t_offset):
-        # Remaining part of the running plan, resampled on the new node grid
-        plan = self.plan
-        dt_new = np.clip((plan["T"] - t_offset) / self.N, dt_min, dt_max)
-        t_old = plan["t_nodes"]
-        t_new = t_offset + np.arange(self.N + 1) * dt_new
-
-        X = np.column_stack([np.interp(t_new, t_old, plan["X"][:, i]) for i in range(4)]
-                            + [np.full(self.N + 1, dt_new)])
-        X[0, :4] = x0[:4]
-
-        idx = np.clip(np.searchsorted(t_old, t_new[:-1], side="right") - 1, 0, self.N - 1)
-        self._set_initial_guess(self.replan_solver, X, plan["U"][idx])
-
-    def _set_stage_weight(self, solver, weight):
-        W = self.ocp.cost.W * weight
-        for node_idx in range(self.N):
-            solver.cost_set(node_idx, "W", W)
-
+    # ------------------------------------------------------------
+    # Solves
+    # ------------------------------------------------------------
     def _make_plan(self, pos, vel, acc, simX, U, t_nodes, solve_time):
         # Yoyo as the controller predicts it, on the same grid as pos, vel, acc
         t_samples = np.arange(len(pos)) * DT_SAMPLE
@@ -130,45 +129,51 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
         pos, vel, acc = Controller_Acados.solve(self)
 
         simX = self.x_init
-        dts, _ = ocp_node_dts(self.N, dt_old, simX[0, -1])
+        dts, hold = ocp_node_dts(self.N, dt_old, simX[0, -1])
         t_nodes = np.concatenate([[0.0], np.cumsum(dts)])
-        return self._make_plan(pos, vel, acc, simX, self.u_old_param, t_nodes,
+        plan = self._make_plan(pos, vel, acc, simX, self.u_old_param, t_nodes,
                                self.ocp_solver.get_stats("time_tot"))
+        self.n_hold = int(np.sum(hold))
+        return plan
 
     def _solve_replan(self, x0, t_offset):
-        solver = self.replan_solver
-        solver.set(0, "lbx", x0)
-        solver.set(0, "ubx", x0)
-        for node_idx in range(self.N):
-            solver.set(node_idx, "p", np.array([node_idx, 0.0, DT_OLD_NO_HOLD]))
+        # Nodes of the running plan touched by the elapsed time t_offset,
+        # also the one it is in. These are left out of the new horizon
+        t_old = self.plan["t_nodes"]
+        n_passed = max(1, int(np.searchsorted(t_old, t_offset - 1e-9)))
+        n = len(self.plan["U"]) - n_passed
+        if n < 1:
+            raise ValueError("The horizon is empty.")
+        solver = self._solvers[n]
+        solver.set(0, "lbx", np.append(x0, dt_min))
+        solver.set(0, "ubx", np.append(x0, dt_max))
 
-        self._warm_start_replan(x0, t_offset)
+        # Warm start: the rest of the running plan, resampled on the new grid
+        dt_guess = np.clip((self.plan["T"] - t_offset) / n, dt_min, dt_max)
+        t_new = t_offset + np.arange(n + 1) * dt_guess
+        X = np.column_stack([np.interp(t_new, t_old, self.plan["X"][:, i]) for i in range(4)]
+                            + [np.full(n + 1, dt_guess)])
+        X[0, :4] = x0
+        idx = np.searchsorted(t_old, t_new[:-1] + 1e-9, side="right") - 1
+        U = self.plan["U"][np.clip(idx, 0, len(self.plan["U"]) - 1)]
+        for i in range(n):
+            solver.set(i, "x", X[i])
+            solver.set(i, "u", np.array([U[i]]))
+            solver.set(i, "p", np.array([i, 0.0, DT_OLD_NO_HOLD]))
+        solver.set(n, "x", X[n])
 
-        weight = 1.0
-        if self.scale_stage_cost:
-            weight = (self.plan["T"] - t_offset) / self.cycle_plan["T"]
-        self._set_stage_weight(solver, weight)
-
-        n_iter = self.rti_iterations if self.replan_nlp_solver_type == "SQP_RTI" else 1
         solve_time = 0.0
-        for _ in range(n_iter):
+        for _ in range(self.rti_iterations):
             status = solver.solve()
             solve_time += solver.get_stats("time_tot")
             if status != 0:
-                # The iterate may contain NaNs after a failed solve
-                solver.reset()
+                solver.reset()   # the iterate may contain NaNs
                 raise Exception(f"ACADOS returned status {status}.")
 
-        simX, simU, simP = get_x_u_traj(solver, self.N)
-        dt_opt = simX[0, -1]
-        simU_opt = get_hddot_opt_from_simU_and_simP(
-            simU, simP, self.N, DT_OLD_NO_HOLD, dt_opt
-        )
-        pos, vel, acc = interpolation(
-            simX[:, 2], simX[:, 3], simU_opt, dt_opt, DT_OLD_NO_HOLD, DT_SAMPLE
-        )
-        t_nodes = np.arange(self.N + 1) * dt_opt
-        return self._make_plan(pos, vel, acc, simX, simU_opt, t_nodes, solve_time)
+        simX, simU, _ = get_x_u_traj(solver, n)
+        u, dt = simU[:, 0], simX[0, -1]
+        pos, vel, acc = interpolation(simX[:, 2], simX[:, 3], u, dt, DT_OLD_NO_HOLD, DT_SAMPLE)
+        return self._make_plan(pos, vel, acc, simX, u, np.arange(n + 1) * dt, solve_time)
 
     def solve_from(self, x0, t_offset=None):
         """
@@ -178,7 +183,8 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
             x0: [theta, theta_dot, h, h_dot] (an extra dt entry is ignored)
             t_offset: None at an impact (Controller_Acados.solve() with its
                 hold phase), at a re-plan the time elapsed in the latest plan
-                when x0 was taken (fast solver, no hold phase)
+                when x0 was taken (the nodes it touches are left out, no
+                hold phase)
 
         Returns:
             dict with pos, vel, acc (DT_SAMPLE apart, starting at x0), T,
@@ -187,7 +193,6 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
         x0 = np.asarray(x0, dtype=float)[:4]
         if t_offset is None:
             self.plan = self._solve_impact(x0)
-            self.cycle_plan = self.plan
         else:
             self.plan = self._solve_replan(x0, t_offset)
         return self.plan
@@ -202,7 +207,7 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
         beta_max: float = None,
         plot: bool = True,
         replan_period: float = 0.1,
-        min_remaining_time: float = 0.15,
+        min_remaining_time: float = 0.2,
         max_cycle_time: float = 3.0,
         filename: str = None
     ):
@@ -220,10 +225,10 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
             robust: Whether to run with model mismatch
             beta_avg: Average beta (used for the OCP state update)
             beta_min, beta_max: Range for the real system beta (robust mode)
-            replan_period: Time between the solves inside a period [s], None
-                gives one solve per period
-            min_remaining_time: No re-plan when the running plan ends sooner
-                than this [s]
+            replan_period: Time between the solves inside a period [s], on
+                the DT_SAMPLE grid. The first re-plan is after the hold phase
+                of the impact solve. None gives one solve per period
+            min_remaining_time: No re-plan when the planned impact is closer [s]
             max_cycle_time: The simulation stops if no impact happens for this long [s]
             filename: Output of the plot
 
@@ -238,10 +243,6 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
             J_sim = np.random.uniform(J_mean - J_e, J_mean + J_e)
             alpha_sim = np.random.uniform(alpha_mean - alpha_e, alpha_mean + alpha_e)
             beta_used = beta_avg
-
-        steps_per_replan = None
-        if replan_period is not None:
-            steps_per_replan = int(round(replan_period / DT_SAMPLE))
         max_steps = int(round(max_cycle_time / DT_SAMPLE))
 
         x = np.array(x0[:4], dtype=float)   # simulated state
@@ -251,7 +252,7 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
         log = {
             "t": [], "x": [], "x_plan": [], "u": [],
             "t_impacts": [], "theta_dot_impacts": [], "h_impacts": [], "h_dot_impacts": [],
-            "T_planned": [], "T_real": [],
+            "T_planned": [], "T_real": [], "n_nodes": [],
             "t_replans": [], "solve_times": [], "failed_replans": 0,
             "impact_failure": None,
             "replan_period": replan_period, "robust": robust,
@@ -271,17 +272,23 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
             log["solve_times"].append(plan["solve_time"])
             log["T_planned"].append(plan["T"])
 
-            k_plan = 0      # steps elapsed in the running plan
+            # Samples of the running plan at the next re-plan
+            k_period = None if replan_period is None else max(1, int(round(replan_period / DT_SAMPLE)))
+            if k_period is not None:
+                k_next = max(k_period, int(np.ceil(plan["t_nodes"][self.n_hold] / DT_SAMPLE - 1e-9)))
+
+            k_plan = 0      # samples elapsed in the running plan
             impact = False
 
             for k_cycle in range(max_steps):
-                if (steps_per_replan is not None and k_cycle > 0
-                        and k_cycle % steps_per_replan == 0
+                if (k_period is not None and k_plan == k_next
                         and plan["T"] - k_plan * DT_SAMPLE > min_remaining_time):
+                    k_next += k_period
                     try:
                         plan = self.solve_from(x, k_plan * DT_SAMPLE)
-                        k_plan = 0
+                        k_plan, k_next = 0, k_period
                         log["t_replans"].append(t)
+                        log["n_nodes"].append(len(plan["U"]))
                         log["solve_times"].append(plan["solve_time"])
                     except Exception as e:
                         log["failed_replans"] += 1
@@ -323,10 +330,7 @@ class Controller_Acados_ShrinkingHorizon(Controller_Acados):
             x_ctrl = np.array([x[0], -beta_used * x[1], x[2], x[3]])
             x[1] = -beta_real * x[1]
 
-        for key in ("t", "x", "x_plan", "u", "t_impacts", "theta_dot_impacts", "h_impacts",
-                    "h_dot_impacts", "T_planned", "T_real", "t_replans", "solve_times"):
-            log[key] = np.array(log[key])
-
+        log = {key: np.array(v) if isinstance(v, list) else v for key, v in log.items()}
         if plot:
             plot_shrinking_horizon(log, filename)
         return log
