@@ -16,6 +16,8 @@ The goal is to play with a yoyo using a quadcopter: the drone moves vertically s
 - **Real flights** with a Bumblebee quadcopter, OptiTrack, and Crazyradio
 
 ![Quadcopter playing with a yoyo](figures/yoyo_drone.gif)
+<img width="480" height="600" alt="yoyo flight cut" src="https://github.com/user-attachments/assets/c3a382ea-6bcb-45ff-82d3-94d5cc2deb36" />
+
 
 ## Installation
 
