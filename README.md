@@ -195,6 +195,8 @@ The scripts require an OptiTrack system, a Crazyradio, and the modified libmotio
 
 The data is saved to `measurements/real_flights/` and `measurements/real_flights/ocp/`, and the next flight overwrites it. To keep a flight, move the files from `ocp/` to a numbered folder, e.g., `ocp/#7/`.
 
+An actual real flight's video can be found here: https://youtube.com/shorts/-B20k-tjaRE
+
 ### Plotting recorded flights
 
 ```bash
